@@ -278,16 +278,30 @@ class PredictMatch:
         )
         if row:
             return
-        self.session.add(
-            m.ModelVersion(
-                version_tag=self.model_version,
-                algo="poisson_dc",
-                param_json=json.dumps(self.params),
-                created_at=datetime.now(timezone.utc).isoformat(),
-                notes="M2 core engine",
+        # Concurrent UI/StrictMode calls may race on unique version_tag.
+        from sqlalchemy.exc import IntegrityError
+
+        try:
+            with self.session.begin_nested():
+                self.session.add(
+                    m.ModelVersion(
+                        version_tag=self.model_version,
+                        algo="poisson_dc",
+                        param_json=json.dumps(self.params),
+                        created_at=datetime.now(timezone.utc).isoformat(),
+                        notes="M2 core engine",
+                    )
+                )
+                self.session.flush()
+        except IntegrityError:
+            self.session.expire_all()
+            existing = self.session.scalar(
+                select(m.ModelVersion).where(
+                    m.ModelVersion.version_tag == self.model_version
+                )
             )
-        )
-        self.session.flush()
+            if existing is None:
+                raise
 
     def _persist_indices(self, match: m.Match, home_idx, away_idx, as_of: str) -> None:
         for team_id, idx, side in (

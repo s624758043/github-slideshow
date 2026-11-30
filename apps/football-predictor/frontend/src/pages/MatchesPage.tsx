@@ -1,0 +1,170 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api, type MatchRow } from '../api'
+import { useApp } from '../state'
+
+export default function MatchesPage() {
+  const { includeSimulated, env } = useApp()
+  const [rows, setRows] = useState<MatchRow[]>([])
+  const [err, setErr] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [league, setLeague] = useState('')
+  const [completeness, setCompleteness] = useState<'all' | 'pass' | 'fail'>('all')
+  const [oddsMax, setOddsMax] = useState('')
+  const [kickoffFrom, setKickoffFrom] = useState('')
+  const [upsetRisk, setUpsetRisk] = useState<'all' | 'high' | 'mid'>('all')
+
+  const load = async () => {
+    setLoading(true)
+    setErr(null)
+    try {
+      setRows(await api.matches(includeSimulated))
+    } catch (e: any) {
+      setErr(String(e?.detail?.message || e.message || e))
+      setRows([])
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+  }, [includeSimulated])
+
+  const filtered = useMemo(() => {
+    return rows
+      .filter((r) => !league || r.league_code === league)
+      .filter((r) => {
+        if (completeness === 'pass') return r.completeness_passed
+        if (completeness === 'fail') return !r.completeness_passed
+        return true
+      })
+      .filter((r) => {
+        if (!oddsMax) return true
+        const h = r.odds_1x2?.H
+        return h == null || h <= Number(oddsMax)
+      })
+      .filter((r) => !kickoffFrom || r.kickoff_at >= kickoffFrom)
+      .filter((r) => {
+        if (upsetRisk === 'all') return true
+        // 列表层用热门短赔近似爆冷关注度（深度页才有模型爆冷概率）
+        const vals = [r.odds_1x2?.H, r.odds_1x2?.A].filter((x): x is number => x != null)
+        if (!vals.length) return false
+        const fav = Math.min(...vals)
+        if (upsetRisk === 'high') return fav <= 1.6
+        return fav <= 2.0
+      })
+      .sort((a, b) => a.kickoff_at.localeCompare(b.kickoff_at))
+  }, [rows, league, completeness, oddsMax, kickoffFrom, upsetRisk])
+
+  const leagues = Array.from(new Set(rows.map((r) => r.league_code).filter(Boolean))) as string[]
+
+  return (
+    <div>
+      <div className="panel">
+        <h2>比赛首页</h2>
+        <p className="muted">按开赛时间浏览场次与完整度。空列表表示当前环境无数据，不会填充假比赛。</p>
+        <div className="filters">
+          <select value={league} onChange={(e) => setLeague(e.target.value)}>
+            <option value="">全部联赛</option>
+            {leagues.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+          <select value={completeness} onChange={(e) => setCompleteness(e.target.value as any)}>
+            <option value="all">完整度：全部</option>
+            <option value="pass">齐全</option>
+            <option value="fail">不完整</option>
+          </select>
+          <input
+            type="datetime-local"
+            title="开球时间起"
+            value={kickoffFrom}
+            onChange={(e) => setKickoffFrom(e.target.value)}
+          />
+          <input
+            placeholder="主胜赔率上限"
+            value={oddsMax}
+            onChange={(e) => setOddsMax(e.target.value)}
+            style={{ width: 140 }}
+          />
+          <select value={upsetRisk} onChange={(e) => setUpsetRisk(e.target.value as any)}>
+            <option value="all">爆冷风险：全部</option>
+            <option value="high">高（热门≤1.60）</option>
+            <option value="mid">中高（热门≤2.00）</option>
+          </select>
+          <button onClick={() => void load()} disabled={loading}>
+            刷新
+          </button>
+          {env === 'sandbox' && (
+            <button
+              className="primary"
+              onClick={async () => {
+                await api.bootstrapSandbox()
+                await load()
+              }}
+            >
+              加载 sandbox 夹具
+            </button>
+          )}
+        </div>
+        {err && <div className="banner">{err}</div>}
+        {!loading && filtered.length === 0 ? (
+          <div className="empty">当前环境无比赛数据。live 请导入 CSV；sandbox 可加载演示夹具。</div>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>编号</th>
+                <th>联赛</th>
+                <th>开球</th>
+                <th>对阵</th>
+                <th>胜平负赔率</th>
+                <th>完整度</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((r) => (
+                <tr key={r.id} style={{ opacity: r.data_tier === 'simulated' ? 0.85 : 1 }}>
+                  <td className="mono">
+                    <button
+                      onClick={() => navigator.clipboard?.writeText(r.jc_match_no || '')}
+                      title="复制编号"
+                    >
+                      {r.jc_match_no || '—'}
+                    </button>
+                  </td>
+                  <td>{r.league_code || '—'}</td>
+                  <td className="mono">{r.kickoff_at}</td>
+                  <td>
+                    {r.home_team} vs {r.away_team}
+                    {r.data_tier === 'simulated' && <span className="badge sandbox">simulated</span>}
+                  </td>
+                  <td className="mono">
+                    {r.odds_1x2?.H ?? '—'} / {r.odds_1x2?.D ?? '—'} / {r.odds_1x2?.A ?? '—'}
+                  </td>
+                  <td>
+                    <span className={`badge ${r.completeness_passed ? 'ok' : 'danger'}`}>
+                      {r.completeness_passed ? '齐全' : '不完整'}
+                    </span>
+                  </td>
+                  <td>
+                    <Link to={`/matches/${r.id}`}>深度分析</Link>
+                    {!r.completeness_passed && (
+                      <div className="muted" style={{ fontSize: 12 }}>
+                        数据不完整，不输出下注价值判断
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  )
+}

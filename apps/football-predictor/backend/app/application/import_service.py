@@ -139,20 +139,39 @@ class ImportService:
                 if result.forced_simulated
                 else odd.provenance.data_tier.value
             )
-            self.session.add(
-                m.Odds(
-                    match_id=match_id,
-                    market_type=odd.market_type.value,
-                    play_type=odd.play_type,
-                    selection_key=odd.selection_key,
-                    handicap_line=odd.handicap_line,
-                    odds_decimal=odd.odds_decimal,
-                    collected_at=_iso(odd.provenance.collected_at),
-                    source_name=odd.provenance.source_name,
-                    data_tier=tier,
-                    data_status=odd.provenance.data_status.value,
+            collected = _iso(odd.provenance.collected_at)
+            odd_filters = [
+                m.Odds.match_id == match_id,
+                m.Odds.market_type == odd.market_type.value,
+                m.Odds.play_type == odd.play_type,
+                m.Odds.selection_key == odd.selection_key,
+            ]
+            if odd.handicap_line is None:
+                odd_filters.append(m.Odds.handicap_line.is_(None))
+            else:
+                odd_filters.append(m.Odds.handicap_line == odd.handicap_line)
+            existing_odd = self.session.scalar(select(m.Odds).where(*odd_filters))
+            if existing_odd is None:
+                self.session.add(
+                    m.Odds(
+                        match_id=match_id,
+                        market_type=odd.market_type.value,
+                        play_type=odd.play_type,
+                        selection_key=odd.selection_key,
+                        handicap_line=odd.handicap_line,
+                        odds_decimal=odd.odds_decimal,
+                        collected_at=collected,
+                        source_name=odd.provenance.source_name,
+                        data_tier=tier,
+                        data_status=odd.provenance.data_status.value,
+                    )
                 )
-            )
+            else:
+                existing_odd.odds_decimal = odd.odds_decimal
+                existing_odd.collected_at = collected
+                existing_odd.source_name = odd.provenance.source_name
+                existing_odd.data_tier = tier
+                existing_odd.data_status = odd.provenance.data_status.value
             result.odds += 1
 
         for st in adapter.fetch_standings(window):
@@ -208,21 +227,41 @@ class ImportService:
                 if result.forced_simulated
                 else inj.provenance.data_tier.value
             )
-            self.session.add(
-                m.Injury(
-                    team_id=team.id,
-                    match_id=match_id,
-                    player_name=inj.player_name,
-                    status=inj.status,
-                    confirm_state=inj.confirm_state.value,
-                    none_confirmed=1 if inj.none_confirmed else 0,
-                    source_name=inj.provenance.source_name,
-                    source_url=inj.provenance.source_url,
-                    collected_at=_iso(inj.provenance.collected_at),
-                    data_tier=tier,
-                    data_status=inj.provenance.data_status.value,
-                )
+            collected = _iso(inj.provenance.collected_at)
+            inj_q = select(m.Injury).where(
+                m.Injury.team_id == team.id,
+                m.Injury.player_name == inj.player_name,
             )
+            if match_id is None:
+                inj_q = inj_q.where(m.Injury.match_id.is_(None))
+            else:
+                inj_q = inj_q.where(m.Injury.match_id == match_id)
+            existing_inj = self.session.scalar(inj_q)
+            if existing_inj is None:
+                self.session.add(
+                    m.Injury(
+                        team_id=team.id,
+                        match_id=match_id,
+                        player_name=inj.player_name,
+                        status=inj.status,
+                        confirm_state=inj.confirm_state.value,
+                        none_confirmed=1 if inj.none_confirmed else 0,
+                        source_name=inj.provenance.source_name,
+                        source_url=inj.provenance.source_url,
+                        collected_at=collected,
+                        data_tier=tier,
+                        data_status=inj.provenance.data_status.value,
+                    )
+                )
+            else:
+                existing_inj.status = inj.status
+                existing_inj.confirm_state = inj.confirm_state.value
+                existing_inj.none_confirmed = 1 if inj.none_confirmed else 0
+                existing_inj.source_name = inj.provenance.source_name
+                existing_inj.source_url = inj.provenance.source_url
+                existing_inj.collected_at = collected
+                existing_inj.data_tier = tier
+                existing_inj.data_status = inj.provenance.data_status.value
             result.injuries += 1
 
         self.session.commit()

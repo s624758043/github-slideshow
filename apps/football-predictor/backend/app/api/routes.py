@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -14,7 +16,9 @@ from app.adapters.dtos import DataTier, FetchWindow
 from app.application.backtest import RunBacktest
 from app.application.completeness import AssessCompleteness
 from app.application.evaluate_value import EvaluateValue
+from app.application.export_report import build_analysis_workbook
 from app.application.import_service import ImportService
+from app.application.match_views import list_matches_enriched, match_detail
 from app.application.parlay_service import ParlayService
 from app.application.predict import PredictMatch
 from app.application.quality import DataQualityService
@@ -89,9 +93,16 @@ def create_app(
         session_factory = get_session_factory(engine)
 
     app = FastAPI(
-        title="Football Predictor M1–M3",
-        description="量化分析平台 — 数据 + 预测 + EV/串关/资金/回测（非荐单软件；无完整前端）",
-        version="0.3.0",
+        title="Football Predictor M1–M6",
+        description="量化分析平台 — 数据 + 预测 + 价值分析 + Web UI（非荐单软件）",
+        version="0.6.0",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     app.state.session_factory = session_factory
 
@@ -104,7 +115,7 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"status": "ok", "milestone": "M3"}
+        return {"status": "ok", "milestone": "UI"}
 
     @app.post("/api/value/{match_id}")
     def evaluate_value(match_id: int, body: ValueRequest, db: Session = Depends(get_db)) -> dict:
@@ -214,28 +225,68 @@ def create_app(
         db: Session = Depends(get_db),
         include_simulated: bool = Query(False),
     ) -> list[dict]:
-        q = select(m.Match)
-        if not include_simulated:
-            q = q.where(m.Match.data_tier != DataTier.SIMULATED.value)
-        rows = db.scalars(q.order_by(m.Match.kickoff_at)).all()
-        return [
-            {
-                "id": r.id,
-                "external_match_key": r.external_match_key,
-                "jc_match_no": r.jc_match_no,
-                "kickoff_at": r.kickoff_at,
-                "data_tier": r.data_tier,
-                "data_status": r.data_status,
-                "source_name": r.source_name,
-                "collected_at": r.collected_at,
-            }
-            for r in rows
-        ]
+        return list_matches_enriched(db, include_simulated=include_simulated)
+
+    @app.get("/api/matches/{match_id}")
+    def get_match(match_id: int, db: Session = Depends(get_db)) -> dict:
+        detail = match_detail(db, match_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="match not found")
+        return detail
 
     @app.get("/api/matches/{match_id}/completeness")
     def match_completeness(match_id: int, db: Session = Depends(get_db)) -> dict:
         report = AssessCompleteness(db).assess(match_id)
         return report.as_dict()
+
+    @app.post("/api/bootstrap/sandbox")
+    def bootstrap_sandbox(db: Session = Depends(get_db)) -> dict:
+        """Load packaged simulated fixtures for UI demo (never official)."""
+        root = Path(__file__).resolve().parents[3] / "data" / "fixtures" / "tests" / "complete"
+        if not root.is_dir():
+            raise HTTPException(status_code=500, detail=f"fixture missing: {root}")
+        # Drop prior simulated child rows so repeated UI bootstrap stays idempotent.
+        from sqlalchemy import delete
+
+        db.execute(delete(m.Odds).where(m.Odds.data_tier == DataTier.SIMULATED.value))
+        db.execute(delete(m.Injury).where(m.Injury.data_tier == DataTier.SIMULATED.value))
+        db.flush()
+        adapter = CsvExcelAdapter(root, force_tier=DataTier.SIMULATED)
+        result = ImportService(db).import_bundle(
+            adapter, FetchWindow(), source_path=str(root)
+        )
+        return {
+            "sandbox": True,
+            "force_tier": DataTier.SIMULATED.value,
+            "path": str(root),
+            "result": result.__dict__,
+            "note": "演示数据，非分析结论 / 不可作为官方校准",
+        }
+
+    @app.post("/api/export/analysis/{match_id}")
+    def export_analysis(
+        match_id: int,
+        market_type: str = Query("jc_sp"),
+        sandbox: bool = Query(True),
+        db: Session = Depends(get_db),
+    ) -> Response:
+        detail = match_detail(db, match_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="match not found")
+        pred = PredictMatch(db).predict(match_id, sandbox=sandbox).as_dict()
+        value = EvaluateValue(db).evaluate(
+            match_id, market_type=market_type, sandbox=sandbox, persist=False
+        ).as_dict()
+        raw = build_analysis_workbook(
+            {"match": detail["match"], "prediction": pred, "value": value}
+        )
+        return Response(
+            content=raw,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f'attachment; filename="analysis_{match_id}.xlsx"'
+            },
+        )
 
     @app.post("/api/analysis/conclusions")
     def emit_conclusion(body: EmitConclusionRequest, db: Session = Depends(get_db)) -> dict:
