@@ -21,11 +21,12 @@ from app.domain.markets import (
     total_goals_probs,
 )
 from app.domain.poisson import build_dixon_coles_matrix
+from app.domain.league_scope import bind_calibration, family_for_league
 from app.domain.strength import MatchSample, build_venue_index, estimate_league_priors, expected_goals
 from app.domain.upset import compute_upset_metrics
 from app.infrastructure import models as m
 
-DEFAULT_MODEL_VERSION = "poisson-dc-0.2.0"
+DEFAULT_MODEL_VERSION = "poisson-dc-0.3.0"
 DEFAULT_PARAMS = {
     "rho": -0.05,
     "kappa": 5.0,
@@ -92,11 +93,24 @@ class PredictMatch:
             notes.append("incomplete data: probabilities may be research-only")
 
         feature_cutoff = match.kickoff_at
-        league_rows = self._league_results_before(feature_cutoff)
+        league_id, league_code = self._match_league(match)
+        # Structural defaults stay unfitted. A pack fitted on another league is refused.
+        self.params = bind_calibration(league_code or "UNSCOPED", self.params)
+        if league_id is None:
+            league_rows = []
+            notes.append("no league on this match: prior is the unfitted structural default, not other leagues")
+        else:
+            league_rows = self._league_results_before(feature_cutoff, league_id)
+            notes.append(f"league prior uses only {league_code} matches before kickoff")
+        family = family_for_league(league_code)
+        if family:
+            notes.append(
+                f"{family} is not fitted; half-time reversal rates are descriptive and are not parameters"
+            )
         priors = estimate_league_priors([(r[0], r[1]) for r in league_rows])
 
-        home_samples = self._team_samples(match.home_team_id, feature_cutoff)
-        away_samples = self._team_samples(match.away_team_id, feature_cutoff)
+        home_samples = self._team_samples(match.home_team_id, feature_cutoff, league_id)
+        away_samples = self._team_samples(match.away_team_id, feature_cutoff, league_id)
         home_idx = build_venue_index(
             str(match.home_team_id),
             "home",
@@ -245,28 +259,51 @@ class PredictMatch:
             notes=notes,
         )
 
-    def _league_results_before(self, cutoff: str) -> list[tuple[int, int]]:
+    def _match_league(self, match: m.Match) -> tuple[Optional[int], str]:
+        if not match.season_id:
+            return None, ""
+        season = self.session.get(m.Season, match.season_id)
+        if season is None or season.league_id is None:
+            return None, ""
+        league = self.session.get(m.League, season.league_id)
+        return season.league_id, league.code if league else ""
+
+    def _league_results_before(self, cutoff: str, league_id: int) -> list[tuple[int, int]]:
         rows = self.session.execute(
             select(m.MatchResult.ft_home_goals, m.MatchResult.ft_away_goals)
             .join(m.Match, m.Match.id == m.MatchResult.match_id)
-            .where(m.Match.kickoff_at < cutoff)
+            .join(m.Season, m.Season.id == m.Match.season_id)
+            .where(m.Match.kickoff_at < cutoff, m.Season.league_id == league_id)
         ).all()
         return [(int(a), int(b)) for a, b in rows]
 
-    def _team_samples(self, team_id: int, cutoff: str) -> list[MatchSample]:
+    def _team_samples(
+        self, team_id: int, cutoff: str, league_id: Optional[int]
+    ) -> list[MatchSample]:
         samples: list[MatchSample] = []
-        # home venue
+        if league_id is None:
+            return samples
         home_rows = self.session.execute(
             select(m.MatchResult.ft_home_goals, m.MatchResult.ft_away_goals)
             .join(m.Match, m.Match.id == m.MatchResult.match_id)
-            .where(m.Match.home_team_id == team_id, m.Match.kickoff_at < cutoff)
+            .join(m.Season, m.Season.id == m.Match.season_id)
+            .where(
+                m.Match.home_team_id == team_id,
+                m.Match.kickoff_at < cutoff,
+                m.Season.league_id == league_id,
+            )
         ).all()
         for hg, ag in home_rows:
             samples.append(MatchSample(team_goals=int(hg), opp_goals=int(ag), venue="home"))
         away_rows = self.session.execute(
             select(m.MatchResult.ft_home_goals, m.MatchResult.ft_away_goals)
             .join(m.Match, m.Match.id == m.MatchResult.match_id)
-            .where(m.Match.away_team_id == team_id, m.Match.kickoff_at < cutoff)
+            .join(m.Season, m.Season.id == m.Match.season_id)
+            .where(
+                m.Match.away_team_id == team_id,
+                m.Match.kickoff_at < cutoff,
+                m.Season.league_id == league_id,
+            )
         ).all()
         for hg, ag in away_rows:
             samples.append(MatchSample(team_goals=int(ag), opp_goals=int(hg), venue="away"))

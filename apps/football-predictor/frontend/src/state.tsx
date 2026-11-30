@@ -22,7 +22,7 @@ const AppCtx = createContext<Ctx | null>(null)
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [env, setEnv] = useState<EnvMode>('sandbox')
-  const [modelVersion, setModelVersion] = useState('poisson-dc-0.2.0')
+  const [modelVersion, setModelVersion] = useState('poisson-dc-0.3.0')
   const [riskPref, setRiskPref] = useState<RiskPref>('平衡')
   const [bankroll, setBankroll] = useState(10000)
   const [reserve, setReserve] = useState(2000)
