@@ -37,6 +37,7 @@ npm run build
 
 - `backend/app/adapters`：数据采集（CSV/Excel），与模型分离
 - `backend/app/domain`：纯数学预测与分析，UI 不重写模型
+- 欧洲和亚洲比赛进同一张库，校准参数按联赛分开。五大联赛的样本不能进入 J1、J2、K League 1、K League 2 的模型。这四个模型位尚未拟合。
 - `frontend/`：六页量化分析界面（非荐单文案）
 - `data/imports/live` vs `data/imports/sandbox`：正式与模拟隔离
 - `data/fixtures/tests`：仅测试夹具，强制 `simulated`

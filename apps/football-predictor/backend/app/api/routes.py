@@ -160,7 +160,7 @@ def create_app(
     @app.post("/api/backtests")
     def run_backtest(body: BacktestRequest, db: Session = Depends(get_db)) -> dict:
         runner = RunBacktest(
-            db, model_version=body.model_version or "poisson-dc-0.2.0"
+            db, model_version=body.model_version or "poisson-dc-0.3.0"
         )
         try:
             out = runner.run(
