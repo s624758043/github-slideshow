@@ -1,0 +1,144 @@
+"""FastAPI routes for M1 data management."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.adapters.csv_excel import CsvExcelAdapter
+from app.adapters.dtos import DataTier, FetchWindow
+from app.application.completeness import AssessCompleteness
+from app.application.import_service import ImportService
+from app.application.quality import DataQualityService
+from app.application.value_gate import try_emit_analysis_conclusion
+from app.gateways.sandbox import forced_tier_for_path, is_sandbox_path
+from app.infrastructure.db import get_engine, get_session_factory, init_db
+from app.infrastructure import models as m
+from sqlalchemy import select
+
+
+class ImportRequest(BaseModel):
+    path: str = Field(..., description="Directory containing CSV/XLSX files")
+    sandbox: bool = False
+
+
+class EmitConclusionRequest(BaseModel):
+    match_id: int
+    market_type: str = "jc_sp"
+    play_type: str = "1x2"
+    selection_key: str = "H"
+    reason_json: Optional[str] = None
+    sandbox: bool = False
+
+
+def create_app(
+    *,
+    database_url: str = "sqlite:///./football_predictor_m1.db",
+    session_factory: Optional[sessionmaker] = None,
+) -> FastAPI:
+    if session_factory is None:
+        engine = get_engine(database_url)
+        init_db(engine)
+        session_factory = get_session_factory(engine)
+
+    app = FastAPI(
+        title="Football Predictor M1",
+        description="量化分析平台 — 数据管理系统（非荐单软件）",
+        version="0.1.0",
+    )
+    app.state.session_factory = session_factory
+
+    def get_db() -> Session:
+        db = session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"status": "ok", "milestone": "M1"}
+
+    @app.post("/api/import/bundle")
+    def import_bundle(body: ImportRequest, db: Session = Depends(get_db)) -> dict:
+        path = Path(body.path)
+        if not path.is_dir():
+            raise HTTPException(status_code=400, detail="path is not a directory")
+        sandbox = body.sandbox or is_sandbox_path(path)
+        force_tier = DataTier.SIMULATED if sandbox else forced_tier_for_path(path)
+        adapter = CsvExcelAdapter(path, force_tier=force_tier)
+        result = ImportService(db).import_bundle(
+            adapter, FetchWindow(), source_path=str(path)
+        )
+        return {
+            "adapter": adapter.name,
+            "sandbox": sandbox,
+            "force_tier": force_tier.value,
+            "result": result.__dict__,
+            "adapter_health": adapter.health().__dict__,
+        }
+
+    @app.get("/api/matches")
+    def list_matches(
+        db: Session = Depends(get_db),
+        include_simulated: bool = Query(False),
+    ) -> list[dict]:
+        q = select(m.Match)
+        if not include_simulated:
+            q = q.where(m.Match.data_tier != DataTier.SIMULATED.value)
+        rows = db.scalars(q.order_by(m.Match.kickoff_at)).all()
+        return [
+            {
+                "id": r.id,
+                "external_match_key": r.external_match_key,
+                "jc_match_no": r.jc_match_no,
+                "kickoff_at": r.kickoff_at,
+                "data_tier": r.data_tier,
+                "data_status": r.data_status,
+                "source_name": r.source_name,
+                "collected_at": r.collected_at,
+            }
+            for r in rows
+        ]
+
+    @app.get("/api/matches/{match_id}/completeness")
+    def match_completeness(match_id: int, db: Session = Depends(get_db)) -> dict:
+        report = AssessCompleteness(db).assess(match_id)
+        return report.as_dict()
+
+    @app.post("/api/analysis/conclusions")
+    def emit_conclusion(body: EmitConclusionRequest, db: Session = Depends(get_db)) -> dict:
+        row, gate = try_emit_analysis_conclusion(
+            db,
+            match_id=body.match_id,
+            market_type=body.market_type,
+            play_type=body.play_type,
+            selection_key=body.selection_key,
+            reason_json=body.reason_json,
+            sandbox=body.sandbox,
+        )
+        if not gate.allowed:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": gate.code,
+                    "message": gate.message,
+                    "completeness": gate.completeness.as_dict(),
+                },
+            )
+        return {
+            "id": row.id if row else None,
+            "code": None,
+            "message": "analysis conclusion recorded",
+            "completeness": gate.completeness.as_dict(),
+        }
+
+    @app.get("/api/data-quality")
+    def data_quality(db: Session = Depends(get_db)) -> dict:
+        return DataQualityService(db).summarize().as_dict()
+
+    return app

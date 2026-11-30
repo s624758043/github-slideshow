@@ -1,0 +1,282 @@
+"""Import bundle from a DataSourceAdapter into SQLite."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.adapters.dtos import DataTier, FetchWindow, MarketType
+from app.adapters.protocol import DataSourceAdapter
+from app.gateways.sandbox import is_sandbox_path
+from app.infrastructure import models as m
+
+
+def _iso(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+@dataclass
+class ImportResult:
+    matches: int = 0
+    results: int = 0
+    odds: int = 0
+    standings: int = 0
+    injuries: int = 0
+    unresolved: int = 0
+    forced_simulated: bool = False
+    notes: list[str] = field(default_factory=list)
+
+
+class ImportService:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def import_bundle(
+        self,
+        adapter: DataSourceAdapter,
+        window: Optional[FetchWindow] = None,
+        *,
+        allow_simulated_recommend: bool = False,  # reserved; production default False
+        source_path: Optional[str] = None,
+    ) -> ImportResult:
+        window = window or FetchWindow()
+        result = ImportResult()
+        if source_path and is_sandbox_path(source_path):
+            result.forced_simulated = True
+            result.notes.append("sandbox path: all rows treated as simulated")
+
+        key_to_match_id: dict[str, int] = {}
+
+        for ref in adapter.fetch_matches(window):
+            league = self._ensure_league(ref.league_code or "UNK", ref.league_code or "Unknown")
+            season = self._ensure_season(league.id, ref.season_name or "default")
+            home = self._ensure_team(league.id, ref.home_team_key)
+            away = self._ensure_team(league.id, ref.away_team_key)
+            existing = self.session.scalar(
+                select(m.Match).where(m.Match.external_match_key == ref.external_match_key)
+            )
+            tier = ref.provenance.data_tier.value
+            if result.forced_simulated:
+                tier = DataTier.SIMULATED.value
+            if existing is None:
+                match = m.Match(
+                    season_id=season.id,
+                    external_match_key=ref.external_match_key,
+                    jc_match_no=ref.jc_match_no,
+                    kickoff_at=_iso(ref.kickoff_at),
+                    home_team_id=home.id,
+                    away_team_id=away.id,
+                    handicap_line=ref.handicap_line,
+                    data_tier=tier,
+                    data_status=ref.provenance.data_status.value,
+                    source_name=ref.provenance.source_name,
+                    source_url=ref.provenance.source_url,
+                    collected_at=_iso(ref.provenance.collected_at),
+                )
+                self.session.add(match)
+                self.session.flush()
+                key_to_match_id[ref.external_match_key] = match.id
+                result.matches += 1
+            else:
+                existing.jc_match_no = ref.jc_match_no
+                existing.data_tier = tier
+                existing.data_status = ref.provenance.data_status.value
+                existing.source_name = ref.provenance.source_name
+                existing.source_url = ref.provenance.source_url
+                existing.collected_at = _iso(ref.provenance.collected_at)
+                key_to_match_id[ref.external_match_key] = existing.id
+                result.matches += 1
+
+        self.session.flush()
+
+        for res in adapter.fetch_results(window):
+            match_id = key_to_match_id.get(res.external_match_key) or self._match_id_by_key(
+                res.external_match_key
+            )
+            if match_id is None:
+                self._unresolved("match_result", res.external_match_key, "unknown match")
+                result.unresolved += 1
+                continue
+            tier = (
+                DataTier.SIMULATED.value
+                if result.forced_simulated
+                else res.provenance.data_tier.value
+            )
+            row = self.session.get(m.MatchResult, match_id)
+            payload = dict(
+                ht_home_goals=res.ht_home_goals,
+                ht_away_goals=res.ht_away_goals,
+                ft_home_goals=res.ft_home_goals,
+                ft_away_goals=res.ft_away_goals,
+                data_tier=tier,
+                data_status=res.provenance.data_status.value,
+                source_name=res.provenance.source_name,
+                collected_at=_iso(res.provenance.collected_at),
+            )
+            if row is None:
+                self.session.add(m.MatchResult(match_id=match_id, **payload))
+            else:
+                for k, v in payload.items():
+                    setattr(row, k, v)
+            result.results += 1
+
+        for odd in adapter.fetch_odds(window, MarketType.JC_SP):
+            match_id = key_to_match_id.get(odd.external_match_key) or self._match_id_by_key(
+                odd.external_match_key
+            )
+            if match_id is None:
+                self._unresolved("odds", odd.external_match_key, "unknown match")
+                result.unresolved += 1
+                continue
+            tier = (
+                DataTier.SIMULATED.value
+                if result.forced_simulated
+                else odd.provenance.data_tier.value
+            )
+            self.session.add(
+                m.Odds(
+                    match_id=match_id,
+                    market_type=odd.market_type.value,
+                    play_type=odd.play_type,
+                    selection_key=odd.selection_key,
+                    handicap_line=odd.handicap_line,
+                    odds_decimal=odd.odds_decimal,
+                    collected_at=_iso(odd.provenance.collected_at),
+                    source_name=odd.provenance.source_name,
+                    data_tier=tier,
+                    data_status=odd.provenance.data_status.value,
+                )
+            )
+            result.odds += 1
+
+        for st in adapter.fetch_standings(window):
+            league = self._ensure_league(st.league_code, st.league_code)
+            season = self._ensure_season(league.id, st.season_name)
+            team = self._ensure_team(league.id, st.team_key)
+            tier = (
+                DataTier.SIMULATED.value
+                if result.forced_simulated
+                else st.provenance.data_tier.value
+            )
+            existing = self.session.scalar(
+                select(m.StandingSnapshot).where(
+                    m.StandingSnapshot.season_id == season.id,
+                    m.StandingSnapshot.team_id == team.id,
+                    m.StandingSnapshot.as_of == _iso(st.as_of),
+                )
+            )
+            fields = dict(
+                played=st.played,
+                points=st.points,
+                goal_diff=st.goal_diff,
+                rank=st.rank,
+                source_name=st.provenance.source_name,
+                collected_at=_iso(st.provenance.collected_at),
+                data_tier=tier,
+                data_status=st.provenance.data_status.value,
+            )
+            if existing is None:
+                self.session.add(
+                    m.StandingSnapshot(
+                        season_id=season.id, team_id=team.id, as_of=_iso(st.as_of), **fields
+                    )
+                )
+            else:
+                for k, v in fields.items():
+                    setattr(existing, k, v)
+            result.standings += 1
+
+        for inj in adapter.fetch_injuries(window):
+            # Injuries may omit league; attach to any team with external_key or create under UNK
+            team = self._find_team_by_key(inj.team_key)
+            if team is None:
+                league = self._ensure_league("UNK", "Unknown")
+                team = self._ensure_team(league.id, inj.team_key)
+            match_id = None
+            if inj.external_match_key:
+                match_id = key_to_match_id.get(
+                    inj.external_match_key
+                ) or self._match_id_by_key(inj.external_match_key)
+            tier = (
+                DataTier.SIMULATED.value
+                if result.forced_simulated
+                else inj.provenance.data_tier.value
+            )
+            self.session.add(
+                m.Injury(
+                    team_id=team.id,
+                    match_id=match_id,
+                    player_name=inj.player_name,
+                    status=inj.status,
+                    confirm_state=inj.confirm_state.value,
+                    none_confirmed=1 if inj.none_confirmed else 0,
+                    source_name=inj.provenance.source_name,
+                    source_url=inj.provenance.source_url,
+                    collected_at=_iso(inj.provenance.collected_at),
+                    data_tier=tier,
+                    data_status=inj.provenance.data_status.value,
+                )
+            )
+            result.injuries += 1
+
+        self.session.commit()
+        _ = allow_simulated_recommend  # documented flag; gate enforced elsewhere
+        return result
+
+    def _ensure_league(self, code: str, name: str) -> m.League:
+        row = self.session.scalar(select(m.League).where(m.League.code == code))
+        if row:
+            return row
+        row = m.League(code=code, name=name)
+        self.session.add(row)
+        self.session.flush()
+        return row
+
+    def _ensure_season(self, league_id: int, name: str) -> m.Season:
+        row = self.session.scalar(
+            select(m.Season).where(m.Season.league_id == league_id, m.Season.name == name)
+        )
+        if row:
+            return row
+        row = m.Season(league_id=league_id, name=name)
+        self.session.add(row)
+        self.session.flush()
+        return row
+
+    def _ensure_team(self, league_id: int, external_key: str) -> m.Team:
+        row = self.session.scalar(
+            select(m.Team).where(
+                m.Team.league_id == league_id, m.Team.external_key == external_key
+            )
+        )
+        if row:
+            return row
+        row = m.Team(league_id=league_id, external_key=external_key, name=external_key)
+        self.session.add(row)
+        self.session.flush()
+        return row
+
+    def _find_team_by_key(self, external_key: str) -> Optional[m.Team]:
+        return self.session.scalar(
+            select(m.Team).where(m.Team.external_key == external_key).limit(1)
+        )
+
+    def _match_id_by_key(self, key: str) -> Optional[int]:
+        row = self.session.scalar(select(m.Match).where(m.Match.external_match_key == key))
+        return row.id if row else None
+
+    def _unresolved(self, entity_type: str, external_key: str, detail: str) -> None:
+        self.session.add(
+            m.UnresolvedEntity(
+                entity_type=entity_type,
+                external_key=external_key,
+                detail=detail,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        )

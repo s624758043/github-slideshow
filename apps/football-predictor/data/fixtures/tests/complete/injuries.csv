@@ -1,0 +1,3 @@
+team_key,player_name,status,confirm_state,external_match_key,none_confirmed,source_name,source_url,collected_at,data_tier,data_status
+alpha,NO_INJURY,none,confirmed,demo_001,true,csv:injuries,file://injuries,2025-11-29T07:00:00Z,simulated,ok
+beta,NO_INJURY,none,confirmed,demo_001,true,csv:injuries,file://injuries,2025-11-29T07:00:00Z,simulated,ok

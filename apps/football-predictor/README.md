@@ -7,18 +7,26 @@
 - 量化分析平台：概率、爆冷风险、赔率是否值得承担、不值得下注的场次。
 - **不是**推荐软件。
 
-## 里程碑
+## 当前里程碑：M1 数据管理系统
 
-1. **M1** 数据管理系统
-2. **M2** 核心预测引擎（泊松 / 比分矩阵 / 胜平负 / 让球 / 爆冷 / 半全场）
-3. **M3** EV、串关、资金、回测（先扎实 M1+M2）
+已实现：SQLite 核心表、`CsvExcelAdapter`、溯源校验、完整度门禁、live/sandbox 隔离、质量 API。  
+**未实现**：M2 预测引擎、串关、资金。
+
+## 本地运行
+
+```bash
+cd apps/football-predictor
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+pytest
+uvicorn app.main:app --app-dir backend --reload
+```
 
 ## 结构约定
 
-- `backend/adapters`：数据采集（CSV/Excel 等），与模型分离
-- `backend/domain`：纯数学预测，不依赖适配器
+- `backend/app/adapters`：数据采集（CSV/Excel），与模型分离
+- `backend/app/domain`：M1 留空；M2 再放纯数学预测
 - `data/imports/live` vs `data/imports/sandbox`：正式与模拟隔离
+- `data/fixtures/tests`：仅测试夹具，强制 `simulated`
 
-设计文档在 Project Context `docs/`（见 design-overview.md）。
-
-本目录当前为骨架占位；业务实现按 M1→M2 迭代。
+设计文档在 Project Context `docs/`。

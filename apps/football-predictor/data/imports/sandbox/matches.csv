@@ -1,0 +1,2 @@
+external_match_key,jc_match_no,kickoff_at,home_team_key,away_team_key,league_code,season_name,handicap_line,source_name,collected_at,data_tier,data_status
+sbx_001,沙盒001,2025-12-01T12:00:00Z,s1,s2,DEMO,2025,0,csv:demo_matches,2025-11-30T01:00:00Z,manual,ok

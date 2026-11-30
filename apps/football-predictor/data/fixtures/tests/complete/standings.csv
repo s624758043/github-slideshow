@@ -1,0 +1,3 @@
+league_code,season_name,team_key,as_of,played,points,goal_diff,rank,source_name,collected_at,data_tier,data_status
+DEMO,2025,alpha,2025-11-28T00:00:00Z,10,20,5,3,csv:standings,2025-11-28T12:00:00Z,simulated,ok
+DEMO,2025,beta,2025-11-28T00:00:00Z,10,15,1,8,csv:standings,2025-11-28T12:00:00Z,simulated,ok

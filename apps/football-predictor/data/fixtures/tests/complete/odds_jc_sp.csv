@@ -1,0 +1,4 @@
+external_match_key,market_type,play_type,selection_key,odds_decimal,handicap_line,source_name,collected_at,data_tier,data_status
+demo_001,jc_sp,1x2,H,1.85,,csv:odds_jc_sp,2025-11-29T09:00:00Z,simulated,ok
+demo_001,jc_sp,1x2,D,3.40,,csv:odds_jc_sp,2025-11-29T09:00:00Z,simulated,ok
+demo_001,jc_sp,1x2,A,4.20,,csv:odds_jc_sp,2025-11-29T09:00:00Z,simulated,ok
