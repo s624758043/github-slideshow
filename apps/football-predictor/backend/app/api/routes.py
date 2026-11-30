@@ -13,6 +13,7 @@ from app.adapters.csv_excel import CsvExcelAdapter
 from app.adapters.dtos import DataTier, FetchWindow
 from app.application.completeness import AssessCompleteness
 from app.application.import_service import ImportService
+from app.application.predict import PredictMatch
 from app.application.quality import DataQualityService
 from app.application.value_gate import try_emit_analysis_conclusion
 from app.gateways.sandbox import forced_tier_for_path, is_sandbox_path
@@ -35,6 +36,11 @@ class EmitConclusionRequest(BaseModel):
     sandbox: bool = False
 
 
+class PredictRequest(BaseModel):
+    sandbox: bool = False
+    model_version: Optional[str] = None
+
+
 def create_app(
     *,
     database_url: str = "sqlite:///./football_predictor_m1.db",
@@ -46,9 +52,9 @@ def create_app(
         session_factory = get_session_factory(engine)
 
     app = FastAPI(
-        title="Football Predictor M1",
-        description="量化分析平台 — 数据管理系统（非荐单软件）",
-        version="0.1.0",
+        title="Football Predictor M1+M2",
+        description="量化分析平台 — 数据管理 + 核心预测引擎（非荐单软件）",
+        version="0.2.0",
     )
     app.state.session_factory = session_factory
 
@@ -61,7 +67,36 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"status": "ok", "milestone": "M1"}
+        return {"status": "ok", "milestone": "M2"}
+
+    @app.post("/api/predict/{match_id}")
+    def predict_match(
+        match_id: int, body: PredictRequest | None = None, db: Session = Depends(get_db)
+    ) -> dict:
+        body = body or PredictRequest()
+        try:
+            if body.model_version:
+                out = PredictMatch(db, model_version=body.model_version).predict(
+                    match_id, sandbox=body.sandbox
+                )
+            else:
+                out = PredictMatch(db).predict(match_id, sandbox=body.sandbox)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return out.as_dict()
+
+    @app.get("/api/model-versions")
+    def model_versions(db: Session = Depends(get_db)) -> list[dict]:
+        rows = db.scalars(select(m.ModelVersion).order_by(m.ModelVersion.created_at)).all()
+        return [
+            {
+                "version_tag": r.version_tag,
+                "algo": r.algo,
+                "param_json": r.param_json,
+                "created_at": r.created_at,
+            }
+            for r in rows
+        ]
 
     @app.post("/api/import/bundle")
     def import_bundle(body: ImportRequest, db: Session = Depends(get_db)) -> dict:

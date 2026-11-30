@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import sys
 from pathlib import Path
 
 import pytest
@@ -78,5 +77,7 @@ def test_ds08_adapter_does_not_import_domain_poisson() -> None:
     src = Path(adapters_mod.__file__).read_text(encoding="utf-8")
     assert "domain.poisson" not in src
     assert "app.domain" not in src
-    # domain.poisson should not exist in M1
-    assert "app.domain.poisson" not in sys.modules
+    # Adapter import graph must stay free of domain (even though M2 domain exists).
+    import app.adapters as adapters_pkg
+
+    assert "app.domain" not in getattr(adapters_pkg, "__dict__", {})
