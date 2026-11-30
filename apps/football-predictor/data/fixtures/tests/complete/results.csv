@@ -1,3 +1,6 @@
 external_match_key,ht_home_goals,ht_away_goals,ft_home_goals,ft_away_goals,source_name,collected_at,data_tier,data_status
 hist_h1,1,0,2,0,csv:results,2025-08-02T00:00:00Z,simulated,ok
 hist_a1,0,0,0,1,csv:results,2025-08-03T00:00:00Z,simulated,ok
+hist_h2,1,1,2,1,csv:results,2025-08-11T00:00:00Z,simulated,ok
+hist_a2,0,1,1,2,csv:results,2025-08-13T00:00:00Z,simulated,ok
+hist_h3,0,0,1,0,csv:results,2025-09-02T00:00:00Z,simulated,ok

@@ -24,7 +24,7 @@ def client(tmp_path: Path):
 def test_health(client: TestClient) -> None:
     r = client.get("/api/health")
     assert r.status_code == 200
-    assert r.json()["milestone"] == "M2"
+    assert r.json()["milestone"] == "M3"
 
 
 def test_import_and_quality(client: TestClient, fixtures_complete: Path) -> None:

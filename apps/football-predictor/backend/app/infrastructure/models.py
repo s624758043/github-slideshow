@@ -236,3 +236,84 @@ class UpsetMetricRow(Base):
     handicap_upset: Mapped[Optional[float]] = mapped_column(Float)
     ht_upset: Mapped[Optional[float]] = mapped_column(Float)
     htft_reverse: Mapped[Optional[float]] = mapped_column(Float)
+
+
+class ValueEval(Base):
+    __tablename__ = "value_evals"
+    __table_args__ = (
+        UniqueConstraint("run_id", "market_type", "play_type", "selection_key"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    market_type: Mapped[str] = mapped_column(String, nullable=False)
+    play_type: Mapped[str] = mapped_column(String, nullable=False)
+    selection_key: Mapped[str] = mapped_column(String, nullable=False)
+    model_prob: Mapped[float] = mapped_column(Float, nullable=False)
+    odds_decimal: Mapped[float] = mapped_column(Float, nullable=False)
+    fair_odds: Mapped[float] = mapped_column(Float, nullable=False)
+    ev: Mapped[float] = mapped_column(Float, nullable=False)
+    breakeven_prob: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class ParlayPlanRow(Base):
+    __tablename__ = "parlay_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[Optional[str]] = mapped_column(String)
+    parlay_type: Mapped[str] = mapped_column(String, nullable=False)
+    total_odds: Mapped[Optional[float]] = mapped_column(Float)
+    combined_ev: Mapped[Optional[float]] = mapped_column(Float)
+    correlation_json: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class ParlayLegRow(Base):
+    __tablename__ = "parlay_legs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("parlay_plans.id"), nullable=False)
+    match_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    jc_match_no: Mapped[Optional[str]] = mapped_column(String)
+    play_type: Mapped[str] = mapped_column(String, nullable=False)
+    selection_key: Mapped[str] = mapped_column(String, nullable=False)
+    odds_decimal: Mapped[float] = mapped_column(Float, nullable=False)
+    model_prob: Mapped[Optional[float]] = mapped_column(Float)
+
+
+class StakingPlanRow(Base):
+    __tablename__ = "staking_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bankroll: Mapped[float] = mapped_column(Float, nullable=False)
+    reserve: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    max_stake_pct: Mapped[Optional[float]] = mapped_column(Float)
+    kelly_fraction: Mapped[float] = mapped_column(Float, nullable=False, default=0.25)
+    allocation_json: Mapped[str] = mapped_column(Text, nullable=False)
+    warning_code: Mapped[Optional[str]] = mapped_column(String)
+    created_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class BacktestRun(Base):
+    __tablename__ = "backtest_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_version: Mapped[str] = mapped_column(String, nullable=False)
+    season_from: Mapped[Optional[str]] = mapped_column(String)
+    season_to: Mapped[Optional[str]] = mapped_column(String)
+    started_at: Mapped[Optional[str]] = mapped_column(String)
+    finished_at: Mapped[Optional[str]] = mapped_column(String)
+    metrics_json: Mapped[Optional[str]] = mapped_column(Text)
+    config_json: Mapped[str] = mapped_column(Text, nullable=False)
+    data_tier_note: Mapped[Optional[str]] = mapped_column(String)
+
+
+class BacktestRow(Base):
+    __tablename__ = "backtest_rows"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    backtest_id: Mapped[int] = mapped_column(ForeignKey("backtest_runs.id"), nullable=False)
+    match_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    feature_cutoff: Mapped[str] = mapped_column(String, nullable=False)
+    predicted_json: Mapped[str] = mapped_column(Text, nullable=False)
+    actual_json: Mapped[str] = mapped_column(Text, nullable=False)

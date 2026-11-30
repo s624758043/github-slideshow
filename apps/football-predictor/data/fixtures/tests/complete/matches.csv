@@ -1,4 +1,7 @@
 external_match_key,jc_match_no,kickoff_at,home_team_key,away_team_key,league_code,season_name,handicap_line,source_name,source_url,collected_at,data_tier,data_status
 hist_h1,,2025-08-01T12:00:00Z,alpha,gamma,DEMO,2025,0,csv:hist,file://hist,2025-08-02T00:00:00Z,simulated,ok
 hist_a1,,2025-08-02T12:00:00Z,delta,beta,DEMO,2025,0,csv:hist,file://hist,2025-08-03T00:00:00Z,simulated,ok
+hist_h2,,2025-08-10T12:00:00Z,alpha,delta,DEMO,2025,0,csv:hist,file://hist,2025-08-11T00:00:00Z,simulated,ok
+hist_a2,,2025-08-12T12:00:00Z,gamma,beta,DEMO,2025,0,csv:hist,file://hist,2025-08-13T00:00:00Z,simulated,ok
+hist_h3,,2025-09-01T12:00:00Z,alpha,beta,DEMO,2025,-1,csv:hist,file://hist,2025-09-02T00:00:00Z,simulated,ok
 demo_001,周一001,2025-11-30T12:00:00Z,alpha,beta,DEMO,2025,-1,csv:matches,file://matches,2025-11-29T08:00:00Z,simulated,ok
