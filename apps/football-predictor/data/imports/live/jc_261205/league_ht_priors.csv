@@ -1,0 +1,5 @@
+league_code,n_matches,sum_ht_goals,sum_ft_goals,window_from,window_to,source_name,source_url,collected_at
+LALIGA,70,85,198,2026-10-09,2026-11-30,"open-matchday aggregate (ESP_1_la-liga, PERSONAL_NONCOMMERCIAL_STATED)",https://github.com/oladeeayo/open-matchday,2026-12-02T02:33:09Z
+SERIEA,80,122,256,2026-10-10,2026-11-30,"open-matchday aggregate (ITA_1_serie-a, PERSONAL_NONCOMMERCIAL_STATED)",https://github.com/oladeeayo/open-matchday,2026-12-02T02:33:09Z
+BUNDESLIGA,63,87,206,2026-10-09,2026-11-29,"open-matchday aggregate (GER_1_bundesliga, PERSONAL_NONCOMMERCIAL_STATED)",https://github.com/oladeeayo/open-matchday,2026-12-02T02:33:09Z
+LIGUE1,63,87,197,2026-10-09,2026-11-29,"open-matchday aggregate (FRA_1_ligue-1, PERSONAL_NONCOMMERCIAL_STATED)",https://github.com/oladeeayo/open-matchday,2026-12-02T02:33:09Z

@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from app.adapters.dtos import MarketType
 from app.infrastructure import models as m
 
+VERIFIED_FIXTURE_STATUSES = frozenset({"VERIFIED_SCREENSHOT", "VERIFIED_OFFICIAL"})
+
 
 @dataclass
 class CheckItem:
@@ -75,6 +77,18 @@ class AssessCompleteness:
                 "match_provenance",
                 match_prov,
                 "ok" if match_prov else "match missing source_name/collected_at",
+            )
+        )
+
+        verified = (match.fixture_verify_status or "").upper() in VERIFIED_FIXTURE_STATUSES
+        fx_ok = verified and bool(match.fixture_ref and str(match.fixture_ref).strip())
+        items.append(
+            CheckItem(
+                "fixture_verified",
+                fx_ok,
+                f"{match.fixture_verify_status} · {match.fixture_ref}"
+                if fx_ok
+                else "赛程未对截图/官方 ID 核验（fixture_ref + fixture_verify_status）",
             )
         )
 

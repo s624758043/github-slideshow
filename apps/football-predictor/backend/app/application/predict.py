@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -16,8 +16,10 @@ from app.domain.hashing import input_hash
 from app.domain.htft import baseline_independent_product, independent_htft
 from app.domain.markets import (
     handicap_three_way_probs,
+    jc_correct_score_probs,
     one_x_two_from_matrix,
     score_probs,
+    temperature_scale_1x2,
     total_goals_probs,
 )
 from app.domain.poisson import build_dixon_coles_matrix
@@ -25,19 +27,34 @@ from app.domain.strength import MatchSample, build_venue_index, estimate_league_
 from app.domain.upset import compute_upset_metrics
 from app.infrastructure import models as m
 
-DEFAULT_MODEL_VERSION = "poisson-dc-0.2.0"
+DEFAULT_MODEL_VERSION = "poisson-dc-0.3.0"
 DEFAULT_PARAMS = {
     "rho": -0.05,
     "kappa": 5.0,
-    "alpha_ht": 0.45,
     "max_goals": 8,
     "compute_max": 20,
+    # 主队主场、客队客场各自至少需要的历史赛果数；不足 → NO_PROBABILITY
+    "min_venue_samples": 3,
+    # 同联赛历史赛果少于此数时回退到全库先验，并记录原因
+    "min_league_matches": 30,
+    # 带半场比分的历史赛果少于此数时，半全场 NOT_AVAILABLE（不拼造）
+    "min_ht_samples": 30,
+    # 仅作用于胜平负三项的温度；1.0 = 不校准
+    "temperature_1x2": 1.0,
 }
+
+PROB_OK = "OK"
+NO_PROBABILITY = "NO_PROBABILITY"
+NOT_AVAILABLE = "NOT_AVAILABLE"
+DISTRIBUTION_BASIS = (
+    "比分/总进球/让球/胜平负(原始) 均来自同一 Dixon-Coles 原始联合分布；"
+    "one_x_two_calibrated 只对胜平负三项做温度缩放，不改比分格，不得与原始边际混用"
+)
 
 
 @dataclass
 class PredictionOutput:
-    run_id: int
+    run_id: Optional[int]
     match_id: int
     model_version: str
     input_hash: str
@@ -59,6 +76,29 @@ class PredictionOutput:
     matrix_total: float
     research_only: bool
     notes: list[str]
+    probability_status: str = PROB_OK
+    probability_reason: Optional[str] = None
+    handicap_line: Optional[float] = None
+    correct_score: dict[str, float] = field(default_factory=dict)
+    one_x_two_calibrated: dict[str, Any] = field(default_factory=dict)
+    distribution_basis: str = DISTRIBUTION_BASIS
+    htft_status: str = PROB_OK
+    htft_reason: Optional[str] = None
+    param_selection: dict[str, Any] = field(default_factory=dict)
+
+    def market_probs(self, play_type: str) -> Optional[dict[str, float]]:
+        """Raw-joint-distribution probabilities for one play; None when unavailable."""
+        if self.probability_status != PROB_OK:
+            return None
+        if play_type == "htft" and self.htft_status != PROB_OK:
+            return None
+        return {
+            "1x2": self.one_x_two,
+            "handicap": self.handicap,
+            "total_goals": self.totals,
+            "correct_score": self.correct_score,
+            "htft": self.htft,
+        }.get(play_type)
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -92,11 +132,14 @@ class PredictMatch:
             notes.append("incomplete data: probabilities may be research-only")
 
         feature_cutoff = match.kickoff_at
-        league_rows = self._league_results_before(feature_cutoff)
+        league_id = self._league_id(match)
+        selection = self._select_prior_pool(league_id, feature_cutoff)
+        league_rows = selection.pop("_rows")
         priors = estimate_league_priors([(r[0], r[1]) for r in league_rows])
+        selection["league_mu"] = priors.mu
 
-        home_samples = self._team_samples(match.home_team_id, feature_cutoff)
-        away_samples = self._team_samples(match.away_team_id, feature_cutoff)
+        home_samples = self._team_samples(match.home_team_id, feature_cutoff, league_id)
+        away_samples = self._team_samples(match.away_team_id, feature_cutoff, league_id)
         home_idx = build_venue_index(
             str(match.home_team_id),
             "home",
@@ -111,8 +154,39 @@ class PredictMatch:
             league_mu=priors.mu,
             kappa=float(self.params["kappa"]),
         )
+        line = match.handicap_line if match.handicap_line is not None else 0.0
 
-        lh, la = expected_goals(home_idx, away_idx, league_mu=priors.mu)
+        min_venue = int(self.params["min_venue_samples"])
+        ext = self._external_lambda(match.id)
+        own_reason: Optional[str] = None
+        if selection["pool"] != "league":
+            own_reason = selection["reason"]
+        elif home_idx.sample_size < min_venue or away_idx.sample_size < min_venue:
+            own_reason = (
+                f"主队主场样本 {home_idx.sample_size}、客队客场样本 {away_idx.sample_size}，"
+                f"低于门槛 {min_venue}（仅计同联赛）；不用联赛均值冒充球队概率"
+            )
+        if ext is not None:
+            lh, la = float(ext.lambda_home), float(ext.lambda_away)
+            selection["lambda_source"] = "external"
+            selection["external_model_tag"] = ext.model_tag
+            selection["external_source"] = ext.source_name
+            selection["external_collected_at"] = ext.collected_at
+            selection["lambda_reason"] = (
+                f"使用外部冻结 λ（{ext.model_tag}，{ext.source_name}）；本系统未对其回测"
+                + (f"；本系统自有模型不可用：{own_reason}" if own_reason else "")
+            )
+            notes.append("external lambda: research only until backtested in this system")
+            research_only = True
+        elif own_reason is not None:
+            return self._no_probability(
+                match, feature_cutoff, home_idx, away_idx, selection, own_reason, notes, line
+            )
+        else:
+            lh, la = expected_goals(home_idx, away_idx, league_mu=priors.mu)
+            selection["lambda_source"] = "own_model"
+            selection["lambda_reason"] = "同联赛主客场指数 + 联赛先验"
+
         matrix = build_dixon_coles_matrix(
             lh,
             la,
@@ -121,36 +195,72 @@ class PredictMatch:
             compute_max=int(self.params["compute_max"]),
         )
         ox = one_x_two_from_matrix(matrix)
-        line = match.handicap_line if match.handicap_line is not None else 0.0
+        raw_1x2 = {"H": ox.home, "D": ox.draw, "A": ox.away}
+        temperature = float(self.params["temperature_1x2"])
+        calibrated = {
+            "method": "none" if temperature == 1.0 else "temperature",
+            "temperature": temperature,
+            "applies_to": "1x2 only",
+            "probs": temperature_scale_1x2(raw_1x2, temperature),
+        }
         hc = handicap_three_way_probs(matrix, float(line))
         totals = total_goals_probs(matrix)
         scores = score_probs(matrix)
+        jc_scores = jc_correct_score_probs(matrix)
 
-        htft = independent_htft(
-            lh,
-            la,
-            rho=float(self.params["rho"]),
-            alpha_ht=float(self.params["alpha_ht"]),
-        )
-        baseline = baseline_independent_product(
-            {"H": ox.home, "D": ox.draw, "A": ox.away},  # crude HT proxy for contrast only
-            {"H": ox.home, "D": ox.draw, "A": ox.away},
-        )
-        # Better HT 1x2 from ht lambdas for upset
-        ht_mat = build_dixon_coles_matrix(
-            htft.lambda_home_ht,
-            htft.lambda_away_ht,
-            rho=float(self.params["rho"]),
-            max_goals=6,
-            compute_max=6,
-        )
-        ht_ox = one_x_two_from_matrix(ht_mat)
+        ht_rows = [r for r in league_rows if r[2] is not None and r[3] is not None]
+        min_ht = int(self.params["min_ht_samples"])
+        n_ht = len(ht_rows)
+        sum_ft = sum(r[0] + r[1] for r in ht_rows)
+        sum_ht = sum(r[2] + r[3] for r in ht_rows)
+        ht_source = "league_results"
+        if n_ht < min_ht and league_id is not None:
+            pri = self.session.scalar(
+                select(m.LeagueHtPrior).where(m.LeagueHtPrior.league_id == league_id)
+            )
+            if pri is not None and pri.n_matches >= min_ht:
+                n_ht, sum_ft, sum_ht = pri.n_matches, pri.sum_ft_goals, pri.sum_ht_goals
+                ht_source = f"league_ht_prior:{pri.source_name}"
+        htft_status, htft_reason = PROB_OK, None
+        htft_probs: dict[str, float] = {}
+        alpha_ht: Optional[float] = None
+        lh_ht = la_ht = 0.0
+        ht_1x2: Optional[dict[str, float]] = None
+        if n_ht < min_ht or sum_ft <= 0:
+            htft_status = NOT_AVAILABLE
+            htft_reason = (
+                f"同联赛带半场比分的赛果 {n_ht} 场，低于门槛 {min_ht}；不拼造半全场概率"
+            )
+        else:
+            alpha_ht = min(max(sum_ht / sum_ft, 0.30), 0.60)
+            htft = independent_htft(
+                lh,
+                la,
+                rho=float(self.params["rho"]),
+                alpha_ht=alpha_ht,
+            )
+            htft_probs = htft.probs
+            lh_ht, la_ht = htft.lambda_home_ht, htft.lambda_away_ht
+            ht_mat = build_dixon_coles_matrix(
+                lh_ht,
+                la_ht,
+                rho=float(self.params["rho"]),
+                max_goals=6,
+                compute_max=6,
+            )
+            ht_ox = one_x_two_from_matrix(ht_mat)
+            ht_1x2 = {"H": ht_ox.home, "D": ht_ox.draw, "A": ht_ox.away}
+        selection["ht_samples"] = n_ht
+        selection["ht_source"] = ht_source
+        selection["alpha_ht"] = alpha_ht
+
+        baseline = baseline_independent_product(raw_1x2, raw_1x2)
         upset = compute_upset_metrics(
             ox,
             handicap_line=float(line),
             handicap_probs=hc,
-            ht_1x2={"H": ht_ox.home, "D": ht_ox.draw, "A": ht_ox.away},
-            htft_probs=htft.probs,
+            ht_1x2=ht_1x2,
+            htft_probs=htft_probs or None,
         )
 
         payload = {
@@ -170,6 +280,7 @@ class PredictMatch:
             "params": self.params,
             "model_version": self.model_version,
             "feature_cutoff": feature_cutoff,
+            "param_selection": selection,
         }
         ih = input_hash(payload)
 
@@ -195,15 +306,15 @@ class PredictMatch:
                 input_hash=ih,
                 lambda_home=lh,
                 lambda_away=la,
-                lambda_home_ht=htft.lambda_home_ht,
-                lambda_away_ht=htft.lambda_away_ht,
+                lambda_home_ht=lh_ht,
+                lambda_away_ht=la_ht,
                 created_at=datetime.now(timezone.utc).isoformat(),
                 sandbox=sandbox_flag,
             )
             self.session.add(run)
             self.session.flush()
             self._persist_matrix(run.id, matrix)
-            self._persist_markets(run.id, ox, totals, hc, htft.probs, line)
+            self._persist_markets(run.id, ox, totals, hc, htft_probs, line, jc_scores)
             self._persist_upset(run.id, upset)
             self.session.commit()
 
@@ -221,15 +332,15 @@ class PredictMatch:
             sandbox=bool(sandbox_flag),
             lambda_home=lh,
             lambda_away=la,
-            lambda_home_ht=htft.lambda_home_ht,
-            lambda_away_ht=htft.lambda_away_ht,
+            lambda_home_ht=lh_ht,
+            lambda_away_ht=la_ht,
             home_sample_size=home_idx.sample_size,
             away_sample_size=away_idx.sample_size,
-            one_x_two={"H": ox.home, "D": ox.draw, "A": ox.away},
+            one_x_two=raw_1x2,
             totals=totals,
             scores_top=top,
             handicap=hc,
-            htft=htft.probs,
+            htft=htft_probs,
             htft_baseline=baseline.probs,
             upset={
                 "favorite_side": upset.favorite_side,
@@ -243,33 +354,125 @@ class PredictMatch:
             matrix_total=matrix.total_probability(),
             research_only=research_only,
             notes=notes,
+            handicap_line=float(line),
+            correct_score=jc_scores,
+            one_x_two_calibrated=calibrated,
+            htft_status=htft_status,
+            htft_reason=htft_reason,
+            param_selection=selection,
         )
 
-    def _league_results_before(self, cutoff: str) -> list[tuple[int, int]]:
-        rows = self.session.execute(
-            select(m.MatchResult.ft_home_goals, m.MatchResult.ft_away_goals)
+    def _no_probability(
+        self, match, feature_cutoff, home_idx, away_idx, selection, reason, notes, line
+    ) -> PredictionOutput:
+        return PredictionOutput(
+            run_id=None,
+            match_id=match.id,
+            model_version=self.model_version,
+            input_hash="",
+            feature_cutoff=feature_cutoff,
+            sandbox=match.data_tier == DataTier.SIMULATED.value,
+            lambda_home=0.0,
+            lambda_away=0.0,
+            lambda_home_ht=0.0,
+            lambda_away_ht=0.0,
+            home_sample_size=home_idx.sample_size,
+            away_sample_size=away_idx.sample_size,
+            one_x_two={},
+            totals={},
+            scores_top={},
+            handicap={},
+            htft={},
+            htft_baseline={},
+            upset={},
+            matrix_total=0.0,
+            research_only=True,
+            notes=notes + [reason],
+            probability_status=NO_PROBABILITY,
+            probability_reason=reason,
+            handicap_line=float(line),
+            htft_status=NOT_AVAILABLE,
+            htft_reason="无比赛概率",
+            param_selection=selection,
+        )
+
+    def _external_lambda(self, match_id: int) -> Optional[m.ExternalLambda]:
+        return self.session.scalar(
+            select(m.ExternalLambda)
+            .where(m.ExternalLambda.match_id == match_id)
+            .order_by(m.ExternalLambda.collected_at.desc())
+            .limit(1)
+        )
+
+    def _league_id(self, match: m.Match) -> Optional[int]:
+        if not match.season_id:
+            return None
+        season = self.session.get(m.Season, match.season_id)
+        return season.league_id if season else None
+
+    def _select_prior_pool(self, league_id: Optional[int], cutoff: str) -> dict[str, Any]:
+        """Same-league history only. No cross-league or alias fallback: short pool → NO_PROBABILITY."""
+        min_league = int(self.params["min_league_matches"])
+        league_rows = self._league_results_before(cutoff, league_id) if league_id else []
+        league = self.session.get(m.League, league_id) if league_id else None
+        code = league.code if league else None
+        ok = len(league_rows) >= min_league
+        return {
+            "pool": "league" if ok else "insufficient",
+            "league_code": code,
+            "n_matches": len(league_rows),
+            "min_league_matches": min_league,
+            "reason": (
+                f"同联赛 {code} 赛前赛果 {len(league_rows)} 场 ≥ {min_league}"
+                if ok
+                else f"同联赛 {code or '未知'} 赛前赛果 {len(league_rows)} 场 < {min_league}；"
+                "禁止跨联赛/换同义键凑样本"
+            ),
+            "_rows": league_rows,
+        }
+
+    def _league_results_before(
+        self, cutoff: str, league_id: Optional[int]
+    ) -> list[tuple[int, int, Optional[int], Optional[int]]]:
+        q = (
+            select(
+                m.MatchResult.ft_home_goals,
+                m.MatchResult.ft_away_goals,
+                m.MatchResult.ht_home_goals,
+                m.MatchResult.ht_away_goals,
+            )
             .join(m.Match, m.Match.id == m.MatchResult.match_id)
             .where(m.Match.kickoff_at < cutoff)
-        ).all()
-        return [(int(a), int(b)) for a, b in rows]
+        )
+        if league_id is not None:
+            q = q.join(m.Season, m.Season.id == m.Match.season_id).where(
+                m.Season.league_id == league_id
+            )
+        rows = self.session.execute(q).all()
+        return [
+            (int(a), int(b), None if c is None else int(c), None if d is None else int(d))
+            for a, b, c, d in rows
+        ]
 
-    def _team_samples(self, team_id: int, cutoff: str) -> list[MatchSample]:
+    def _team_samples(
+        self, team_id: int, cutoff: str, league_id: Optional[int]
+    ) -> list[MatchSample]:
         samples: list[MatchSample] = []
-        # home venue
-        home_rows = self.session.execute(
-            select(m.MatchResult.ft_home_goals, m.MatchResult.ft_away_goals)
-            .join(m.Match, m.Match.id == m.MatchResult.match_id)
-            .where(m.Match.home_team_id == team_id, m.Match.kickoff_at < cutoff)
-        ).all()
-        for hg, ag in home_rows:
-            samples.append(MatchSample(team_goals=int(hg), opp_goals=int(ag), venue="home"))
-        away_rows = self.session.execute(
-            select(m.MatchResult.ft_home_goals, m.MatchResult.ft_away_goals)
-            .join(m.Match, m.Match.id == m.MatchResult.match_id)
-            .where(m.Match.away_team_id == team_id, m.Match.kickoff_at < cutoff)
-        ).all()
-        for hg, ag in away_rows:
-            samples.append(MatchSample(team_goals=int(ag), opp_goals=int(hg), venue="away"))
+        for venue, team_col in (("home", m.Match.home_team_id), ("away", m.Match.away_team_id)):
+            q = (
+                select(m.MatchResult.ft_home_goals, m.MatchResult.ft_away_goals)
+                .join(m.Match, m.Match.id == m.MatchResult.match_id)
+                .where(team_col == team_id, m.Match.kickoff_at < cutoff)
+            )
+            if league_id is not None:
+                q = q.join(m.Season, m.Season.id == m.Match.season_id).where(
+                    m.Season.league_id == league_id
+                )
+            for hg, ag in self.session.execute(q).all():
+                if venue == "home":
+                    samples.append(MatchSample(team_goals=int(hg), opp_goals=int(ag), venue="home"))
+                else:
+                    samples.append(MatchSample(team_goals=int(ag), opp_goals=int(hg), venue="away"))
         return samples
 
     def _ensure_model_version(self) -> None:
@@ -348,7 +551,17 @@ class PredictMatch:
             )
         )
 
-    def _persist_markets(self, run_id, ox, totals, hc, htft, line) -> None:
+    def _persist_markets(self, run_id, ox, totals, hc, htft, line, jc_scores) -> None:
+        for key, val in jc_scores.items():
+            self.session.add(
+                m.PredictionMarket(
+                    run_id=run_id,
+                    play_type="correct_score",
+                    selection_key=key,
+                    handicap_line=None,
+                    prob=val,
+                )
+            )
         for key, val in (("H", ox.home), ("D", ox.draw), ("A", ox.away)):
             self.session.add(
                 m.PredictionMarket(

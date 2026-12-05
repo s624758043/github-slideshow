@@ -29,6 +29,10 @@ class ImportResult:
     standings: int = 0
     injuries: int = 0
     unresolved: int = 0
+    deduplicated: int = 0
+    conflicts: int = 0
+    external_lambdas: int = 0
+    league_ht_priors: int = 0
     forced_simulated: bool = False
     notes: list[str] = field(default_factory=list)
 
@@ -56,11 +60,21 @@ class ImportService:
         for ref in adapter.fetch_matches(window):
             league = self._ensure_league(ref.league_code or "UNK", ref.league_code or "Unknown")
             season = self._ensure_season(league.id, ref.season_name or "default")
-            home = self._ensure_team(league.id, ref.home_team_key)
-            away = self._ensure_team(league.id, ref.away_team_key)
+            home = self._ensure_team(league.id, ref.home_team_key, ref.home_team_name)
+            away = self._ensure_team(league.id, ref.away_team_key, ref.away_team_name)
             existing = self.session.scalar(
                 select(m.Match).where(m.Match.external_match_key == ref.external_match_key)
             )
+            if existing is None:
+                dup = self._same_fixture(league.id, home.id, away.id, _iso(ref.kickoff_at))
+                if dup is not None:
+                    # Multi-source merge: same league + home + away + kickoff date is one match.
+                    key_to_match_id[ref.external_match_key] = dup.id
+                    result.deduplicated += 1
+                    result.notes.append(
+                        f"dedup: {ref.external_match_key} → existing {dup.external_match_key}"
+                    )
+                    continue
             tier = ref.provenance.data_tier.value
             if result.forced_simulated:
                 tier = DataTier.SIMULATED.value
@@ -78,6 +92,8 @@ class ImportService:
                     source_name=ref.provenance.source_name,
                     source_url=ref.provenance.source_url,
                     collected_at=_iso(ref.provenance.collected_at),
+                    fixture_ref=ref.fixture_ref,
+                    fixture_verify_status=ref.fixture_verify_status,
                 )
                 self.session.add(match)
                 self.session.flush()
@@ -90,6 +106,8 @@ class ImportService:
                 existing.source_name = ref.provenance.source_name
                 existing.source_url = ref.provenance.source_url
                 existing.collected_at = _iso(ref.provenance.collected_at)
+                existing.fixture_ref = ref.fixture_ref
+                existing.fixture_verify_status = ref.fixture_verify_status
                 key_to_match_id[ref.external_match_key] = existing.id
                 result.matches += 1
 
@@ -121,9 +139,20 @@ class ImportService:
             )
             if row is None:
                 self.session.add(m.MatchResult(match_id=match_id, **payload))
+                self.session.flush()
+            elif (row.ft_home_goals, row.ft_away_goals) != (res.ft_home_goals, res.ft_away_goals):
+                self._unresolved(
+                    "match_result_conflict",
+                    res.external_match_key,
+                    f"kept {row.ft_home_goals}-{row.ft_away_goals} ({row.source_name}); "
+                    f"rejected {res.ft_home_goals}-{res.ft_away_goals} ({res.provenance.source_name})",
+                )
+                result.conflicts += 1
+                continue
             else:
                 for k, v in payload.items():
-                    setattr(row, k, v)
+                    if v is not None:
+                        setattr(row, k, v)
             result.results += 1
 
         for odd in adapter.fetch_odds(window, MarketType.JC_SP):
@@ -264,6 +293,61 @@ class ImportService:
                 existing_inj.data_status = inj.provenance.data_status.value
             result.injuries += 1
 
+        for lam in getattr(adapter, "fetch_external_lambdas", lambda: [])():
+            match_id = key_to_match_id.get(lam["external_match_key"]) or self._match_id_by_key(
+                lam["external_match_key"]
+            )
+            if match_id is None:
+                self._unresolved("external_lambda", lam["external_match_key"], "unknown match")
+                result.unresolved += 1
+                continue
+            prov = lam["provenance"]
+            row = self.session.scalar(
+                select(m.ExternalLambda).where(
+                    m.ExternalLambda.match_id == match_id,
+                    m.ExternalLambda.model_tag == lam["model_tag"],
+                )
+            )
+            fields = dict(
+                lambda_home=lam["lambda_home"],
+                lambda_away=lam["lambda_away"],
+                source_name=prov.source_name,
+                source_url=prov.source_url,
+                collected_at=_iso(prov.collected_at),
+                data_tier=DataTier.SIMULATED.value if result.forced_simulated else prov.data_tier.value,
+                note=lam["note"],
+            )
+            if row is None:
+                self.session.add(
+                    m.ExternalLambda(match_id=match_id, model_tag=lam["model_tag"], **fields)
+                )
+            else:
+                for k, v in fields.items():
+                    setattr(row, k, v)
+            result.external_lambdas += 1
+
+        for pri in getattr(adapter, "fetch_league_ht_priors", lambda: [])():
+            league = self._ensure_league(pri["league_code"], pri["league_code"])
+            prov = pri["provenance"]
+            row = self.session.scalar(
+                select(m.LeagueHtPrior).where(m.LeagueHtPrior.league_id == league.id)
+            )
+            fields = dict(
+                n_matches=pri["n_matches"],
+                sum_ht_goals=pri["sum_ht_goals"],
+                sum_ft_goals=pri["sum_ft_goals"],
+                window_from=pri["window_from"],
+                window_to=pri["window_to"],
+                source_name=prov.source_name,
+                collected_at=_iso(prov.collected_at),
+            )
+            if row is None:
+                self.session.add(m.LeagueHtPrior(league_id=league.id, **fields))
+            else:
+                for k, v in fields.items():
+                    setattr(row, k, v)
+            result.league_ht_priors += 1
+
         self.session.commit()
         _ = allow_simulated_recommend  # documented flag; gate enforced elsewhere
         return result
@@ -288,15 +372,36 @@ class ImportService:
         self.session.flush()
         return row
 
-    def _ensure_team(self, league_id: int, external_key: str) -> m.Team:
+    def _same_fixture(
+        self, league_id: int, home_id: int, away_id: int, kickoff_iso: str
+    ) -> Optional[m.Match]:
+        return self.session.scalar(
+            select(m.Match)
+            .join(m.Season, m.Season.id == m.Match.season_id)
+            .where(
+                m.Season.league_id == league_id,
+                m.Match.home_team_id == home_id,
+                m.Match.away_team_id == away_id,
+                m.Match.kickoff_at.like(f"{kickoff_iso[:10]}%"),
+            )
+            .limit(1)
+        )
+
+    def _ensure_team(
+        self, league_id: int, external_key: str, display_name: Optional[str] = None
+    ) -> m.Team:
         row = self.session.scalar(
             select(m.Team).where(
                 m.Team.league_id == league_id, m.Team.external_key == external_key
             )
         )
         if row:
+            if display_name and row.name == external_key:
+                row.name = display_name
             return row
-        row = m.Team(league_id=league_id, external_key=external_key, name=external_key)
+        row = m.Team(
+            league_id=league_id, external_key=external_key, name=display_name or external_key
+        )
         self.session.add(row)
         self.session.flush()
         return row

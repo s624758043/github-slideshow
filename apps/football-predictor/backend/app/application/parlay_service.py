@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters.dtos import DataTier
-from app.application.evaluate_value import EvaluateValue
+from app.application.evaluate_value import PLAY_TYPES, EvaluateValue
 from app.application.value_gate import assert_can_emit_value_conclusion
 from app.domain.parlay import ParlayLeg, ParlayType, generate_parlays
 from app.infrastructure import models as m
@@ -48,14 +48,18 @@ class ParlayService:
             match = self.session.get(m.Match, mid)
             if match is None or match.data_tier == DataTier.SIMULATED.value:
                 continue
-            val = EvaluateValue(self.session).evaluate(
-                mid, market_type=market_type, persist=False, min_ev=min_ev
-            )
-            if not val.allowed or not val.positive:
+            positives: list[dict] = []
+            for pt in PLAY_TYPES:
+                val = EvaluateValue(self.session).evaluate(
+                    mid, market_type=market_type, play_type=pt, persist=False, min_ev=min_ev
+                )
+                if val.allowed and val.positive:
+                    positives.extend(val.positive)
+            if not positives:
                 continue
             season = self.session.get(m.Season, match.season_id) if match.season_id else None
             league = self.session.get(m.League, season.league_id) if season and season.league_id else None
-            for q in val.positive:
+            for q in positives:
                 candidates.append(
                     ParlayLeg(
                         match_id=mid,

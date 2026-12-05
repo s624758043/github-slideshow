@@ -1,0 +1,7 @@
+league_code,season_name,team_key,as_of,played,points,goal_diff,rank,source_name,collected_at,data_tier,data_status
+SBX,2025,北风,2025-12-05T00:00:00Z,10,10,-3,6,simulated:generator,2025-11-29T07:00:00Z,simulated,ok
+SBX,2025,南岸,2025-12-05T00:00:00Z,10,11,-2,5,simulated:generator,2025-11-29T07:00:00Z,simulated,ok
+SBX,2025,东城,2025-12-05T00:00:00Z,10,12,-1,4,simulated:generator,2025-11-29T07:00:00Z,simulated,ok
+SBX,2025,西港,2025-12-05T00:00:00Z,10,13,0,3,simulated:generator,2025-11-29T07:00:00Z,simulated,ok
+SBX,2025,中山,2025-12-05T00:00:00Z,10,14,1,2,simulated:generator,2025-11-29T07:00:00Z,simulated,ok
+SBX,2025,云海,2025-12-05T00:00:00Z,10,15,2,1,simulated:generator,2025-11-29T07:00:00Z,simulated,ok

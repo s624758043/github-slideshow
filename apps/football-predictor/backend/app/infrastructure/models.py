@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.db import Base
@@ -65,6 +65,9 @@ class Match(Base):
     source_name: Mapped[Optional[str]] = mapped_column(String)
     source_url: Mapped[Optional[str]] = mapped_column(String)
     collected_at: Mapped[Optional[str]] = mapped_column(String)
+    # 截图文件+sha256 或官方赛事 ID；无核验的赛程不进正式门禁
+    fixture_ref: Mapped[Optional[str]] = mapped_column(String)
+    fixture_verify_status: Mapped[Optional[str]] = mapped_column(String)
 
 
 class MatchResult(Base):
@@ -317,3 +320,62 @@ class BacktestRow(Base):
     feature_cutoff: Mapped[str] = mapped_column(String, nullable=False)
     predicted_json: Mapped[str] = mapped_column(Text, nullable=False)
     actual_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ExternalLambda(Base):
+    """Frozen λ from an external (statistics-side) model; one row per match+model_tag."""
+
+    __tablename__ = "external_lambdas"
+    __table_args__ = (UniqueConstraint("match_id", "model_tag"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), nullable=False)
+    model_tag: Mapped[str] = mapped_column(String, nullable=False)
+    lambda_home: Mapped[float] = mapped_column(Float, nullable=False)
+    lambda_away: Mapped[float] = mapped_column(Float, nullable=False)
+    source_name: Mapped[str] = mapped_column(String, nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(String)
+    collected_at: Mapped[str] = mapped_column(String, nullable=False)
+    data_tier: Mapped[str] = mapped_column(String, nullable=False, default="manual")
+    note: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class LeagueHtPrior(Base):
+    """Aggregate half-time goal share per league (sums only, no per-match rows)."""
+
+    __tablename__ = "league_ht_priors"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    league_id: Mapped[int] = mapped_column(ForeignKey("leagues.id"), unique=True, nullable=False)
+    n_matches: Mapped[int] = mapped_column(Integer, nullable=False)
+    sum_ht_goals: Mapped[int] = mapped_column(Integer, nullable=False)
+    sum_ft_goals: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_from: Mapped[Optional[str]] = mapped_column(String)
+    window_to: Mapped[Optional[str]] = mapped_column(String)
+    source_name: Mapped[str] = mapped_column(String, nullable=False)
+    collected_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class PrematchFreeze(Base):
+    """赛前冻结：每场只允许一个 primary；其余只能是 control（对照实验）。"""
+
+    __tablename__ = "prematch_freezes"
+    __table_args__ = (
+        Index(
+            "uq_freeze_primary_per_match",
+            "match_id",
+            unique=True,
+            sqlite_where=text("role = 'primary'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), nullable=False)
+    role: Mapped[str] = mapped_column(String, nullable=False)
+    model_version: Mapped[str] = mapped_column(String, nullable=False)
+    input_hash: Mapped[str] = mapped_column(String, nullable=False)
+    run_id: Mapped[Optional[int]] = mapped_column(ForeignKey("prediction_runs.id"))
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    payload_sha256: Mapped[str] = mapped_column(String, nullable=False)
+    frozen_at: Mapped[str] = mapped_column(String, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text)

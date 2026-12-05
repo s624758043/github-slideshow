@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -26,6 +26,10 @@ from app.domain.value import (
 )
 from app.infrastructure import models as m
 
+PLAY_TYPES = ("1x2", "handicap", "total_goals", "correct_score", "htft")
+NO_PROBABILITY = "NO_PROBABILITY"
+NOT_AVAILABLE = "NOT_AVAILABLE"
+
 
 @dataclass
 class ValueEvalResult:
@@ -37,6 +41,10 @@ class ValueEvalResult:
     quotes: list[dict[str, Any]]
     positive: list[dict[str, Any]]
     research_only: bool
+    play_type: str = "1x2"
+    probs: dict[str, float] = field(default_factory=dict)
+    prob_status: str = "OK"
+    prob_reason: Optional[str] = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -58,13 +66,33 @@ class EvaluateValue:
     ) -> ValueEvalResult:
         if market_type not in {m.value for m in MarketType}:
             raise ValueError(f"unknown market_type: {market_type}")
+        if play_type not in PLAY_TYPES:
+            raise ValueError(f"unknown play_type: {play_type}")
 
         gate = assert_can_emit_value_conclusion(self.session, match_id, sandbox=sandbox)
         research_only = not gate.allowed
 
         # Still allow computing research quotes when incomplete/simulated, but never persist formal.
         pred = PredictMatch(self.session).predict(match_id, sandbox=sandbox or research_only)
-        probs = pred.one_x_two
+        probs = pred.market_probs(play_type)
+        if probs is None:
+            status = NO_PROBABILITY if pred.probability_status != "OK" else NOT_AVAILABLE
+            reason = pred.probability_reason if status == NO_PROBABILITY else pred.htft_reason
+            return ValueEvalResult(
+                match_id=match_id,
+                market_type=market_type,
+                allowed=False,
+                code=status,
+                message=reason or status,
+                quotes=[],
+                positive=[],
+                research_only=True,
+                play_type=play_type,
+                prob_status=status,
+                prob_reason=reason,
+            )
+        research_only = research_only or pred.research_only
+        extra = dict(play_type=play_type, probs=probs)
 
         odds_rows = self.session.scalars(
             select(m.Odds).where(
@@ -82,6 +110,7 @@ class EvaluateValue:
                 quotes=[],
                 positive=[],
                 research_only=True,
+                **extra,
             )
 
         try:
@@ -101,6 +130,7 @@ class EvaluateValue:
                 quotes=[],
                 positive=[],
                 research_only=True,
+                **extra,
             )
         # OD-02/03: refuse if somehow mixed inside lane (shouldn't) or if caller tries to mix
         try:
@@ -115,6 +145,7 @@ class EvaluateValue:
                 quotes=[],
                 positive=[],
                 research_only=True,
+                **extra,
             )
 
         quotes: list[ValueQuote] = []
@@ -124,6 +155,10 @@ class EvaluateValue:
                 continue
             sel = o.selection_key
             if sel not in probs:
+                continue
+            if play_type == "handicap" and (
+                o.handicap_line is None or float(o.handicap_line) != float(pred.handicap_line or 0.0)
+            ):
                 continue
             quotes.append(
                 evaluate_selection(
@@ -146,11 +181,12 @@ class EvaluateValue:
                 match_id=match_id,
                 market_type=market_type,
                 allowed=False,
-                code=gate.code or SIMULATED_DATA_BLOCKED,
-                message=gate.message,
+                code=gate.code or ("SIMULATED_DATA_BLOCKED" if sandbox else "RESEARCH_ONLY_EXTERNAL_LAMBDA"),
+                message=gate.message if not gate.allowed else "研究用：外部 λ 未经本系统回测",
                 quotes=quote_dicts,
                 positive=[],  # formal positive list empty when gated
                 research_only=True,
+                **extra,
             )
 
         if persist and positive:
@@ -180,6 +216,7 @@ class EvaluateValue:
                 quotes=quote_dicts,
                 positive=[],
                 research_only=False,
+                **extra,
             )
 
         return ValueEvalResult(
@@ -191,4 +228,5 @@ class EvaluateValue:
             quotes=quote_dicts,
             positive=pos_dicts,
             research_only=False,
+            **extra,
         )

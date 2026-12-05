@@ -16,11 +16,14 @@ from app.adapters.dtos import DataTier, FetchWindow
 from app.application.backtest import RunBacktest
 from app.application.completeness import AssessCompleteness
 from app.application.evaluate_value import EvaluateValue
+from app.application.evaluate_value import PLAY_TYPES
 from app.application.export_report import build_analysis_workbook
+from app.application.freeze import FreezeError, freeze_prediction, list_freezes
+from app.application.mixed_parlay import LegInput, MixedParlayService
 from app.application.import_service import ImportService
 from app.application.match_views import list_matches_enriched, match_detail
 from app.application.parlay_service import ParlayService
-from app.application.predict import PredictMatch
+from app.application.predict import DEFAULT_MODEL_VERSION, PredictMatch
 from app.application.quality import DataQualityService
 from app.application.staking_service import StakingService
 from app.application.value_gate import try_emit_analysis_conclusion
@@ -62,6 +65,25 @@ class ParlayRequest(BaseModel):
     market_type: str = "jc_sp"
     parlay_types: list[str] = Field(default_factory=lambda: ["2x1", "3x1", "6x1"])
     min_ev: float = 0.0
+
+
+class MixedLeg(BaseModel):
+    match_id: int
+    play_type: str
+    selection_key: str
+    odds_decimal: Optional[float] = None
+
+
+class MixedParlayRequest(BaseModel):
+    legs: list[MixedLeg]
+    sizes: list[int] = Field(default_factory=lambda: [2])
+    stake_per_ticket: float = 2.0
+    multiplier: int = 1
+
+
+class FreezeRequest(BaseModel):
+    role: str = "primary"
+    note: Optional[str] = None
 
 
 class StakingRequest(BaseModel):
@@ -141,6 +163,61 @@ def create_app(
             min_ev=body.min_ev,
         ).as_dict()
 
+    @app.post("/api/parlays/mixed")
+    def parlays_mixed(body: MixedParlayRequest, db: Session = Depends(get_db)) -> dict:
+        try:
+            return MixedParlayService(db).build(
+                [LegInput(**leg.model_dump()) for leg in body.legs],
+                sizes=body.sizes,
+                stake_per_ticket=body.stake_per_ticket,
+                multiplier=body.multiplier,
+            ).as_dict()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"code": "BAD_REQUEST", "message": str(exc)}) from exc
+
+    @app.get("/api/markets/{match_id}")
+    def all_markets(match_id: int, sandbox: bool = Query(False), db: Session = Depends(get_db)) -> dict:
+        match = db.get(m.Match, match_id)
+        if match is None:
+            raise HTTPException(status_code=404, detail="match not found")
+        sandbox = sandbox or match.data_tier == DataTier.SIMULATED.value
+        pred = PredictMatch(db).predict(match_id, sandbox=sandbox).as_dict()
+        plays = {
+            pt: EvaluateValue(db)
+            .evaluate(match_id, market_type="jc_sp", play_type=pt, sandbox=sandbox, persist=False)
+            .as_dict()
+            for pt in PLAY_TYPES
+        }
+        return {"prediction": pred, "plays": plays, "freezes": list_freezes(db, match_id)}
+
+    @app.post("/api/freeze/{match_id}")
+    def freeze(match_id: int, body: FreezeRequest | None = None, db: Session = Depends(get_db)) -> dict:
+        body = body or FreezeRequest()
+        try:
+            return freeze_prediction(db, match_id, role=body.role, note=body.note)
+        except FreezeError as exc:
+            status = 404 if exc.code == "NOT_FOUND" else 409
+            raise HTTPException(
+                status_code=status,
+                detail={"code": exc.code, "message": str(exc), "existing": exc.existing},
+            ) from exc
+
+    @app.get("/api/freeze/{match_id}")
+    def get_freezes(match_id: int, db: Session = Depends(get_db)) -> list[dict]:
+        return list_freezes(db, match_id)
+
+    @app.get("/api/import/bundles")
+    def import_bundles() -> list[dict]:
+        root = Path(__file__).resolve().parents[3] / "data" / "imports"
+        out = []
+        for tier in ("live", "sandbox"):
+            base = root / tier
+            if not base.is_dir():
+                continue
+            for d in sorted(p for p in base.iterdir() if p.is_dir()):
+                out.append({"name": d.name, "tier": tier, "path": str(d)})
+        return out
+
     @app.post("/api/staking/allocate")
     def staking_allocate(body: StakingRequest, db: Session = Depends(get_db)) -> dict:
         try:
@@ -160,7 +237,7 @@ def create_app(
     @app.post("/api/backtests")
     def run_backtest(body: BacktestRequest, db: Session = Depends(get_db)) -> dict:
         runner = RunBacktest(
-            db, model_version=body.model_version or "poisson-dc-0.2.0"
+            db, model_version=body.model_version or DEFAULT_MODEL_VERSION
         )
         try:
             out = runner.run(
@@ -224,8 +301,9 @@ def create_app(
     def list_matches(
         db: Session = Depends(get_db),
         include_simulated: bool = Query(False),
+        jc_only: bool = Query(True),
     ) -> list[dict]:
-        return list_matches_enriched(db, include_simulated=include_simulated)
+        return list_matches_enriched(db, include_simulated=include_simulated, jc_only=jc_only)
 
     @app.get("/api/matches/{match_id}")
     def get_match(match_id: int, db: Session = Depends(get_db)) -> dict:
@@ -242,7 +320,9 @@ def create_app(
     @app.post("/api/bootstrap/sandbox")
     def bootstrap_sandbox(db: Session = Depends(get_db)) -> dict:
         """Load packaged simulated fixtures for UI demo (never official)."""
-        root = Path(__file__).resolve().parents[3] / "data" / "fixtures" / "tests" / "complete"
+        app_root = Path(__file__).resolve().parents[3]
+        root = app_root / "data" / "fixtures" / "tests" / "complete"
+        demo = app_root / "data" / "imports" / "sandbox" / "demo_matchday"
         if not root.is_dir():
             raise HTTPException(status_code=500, detail=f"fixture missing: {root}")
         # Drop prior simulated child rows so repeated UI bootstrap stays idempotent.
@@ -255,6 +335,12 @@ def create_app(
         result = ImportService(db).import_bundle(
             adapter, FetchWindow(), source_path=str(root)
         )
+        if demo.is_dir():
+            ImportService(db).import_bundle(
+                CsvExcelAdapter(demo, force_tier=DataTier.SIMULATED),
+                FetchWindow(),
+                source_path=str(demo),
+            )
         return {
             "sandbox": True,
             "force_tier": DataTier.SIMULATED.value,

@@ -88,6 +88,8 @@ class CsvExcelAdapter:
         "injuries": ("injuries.csv", "injuries.xlsx"),
         "lineups": ("lineups.csv", "lineups.xlsx"),
         "context": ("context.csv", "context.xlsx"),
+        "external_lambdas": ("external_lambdas.csv",),
+        "league_ht_priors": ("league_ht_priors.csv",),
     }
 
     def __init__(
@@ -249,6 +251,10 @@ class CsvExcelAdapter:
                     provenance=self._provenance_from_row(
                         row, file_stem="matches", file_path=path
                     ),
+                    fixture_ref=_opt_str(row.get("fixture_ref")),
+                    fixture_verify_status=_opt_str(row.get("fixture_verify_status")),
+                    home_team_name=_opt_str(row.get("home_team_name")),
+                    away_team_name=_opt_str(row.get("away_team_name")),
                 )
             )
         return out
@@ -432,6 +438,53 @@ class CsvExcelAdapter:
                         row, file_stem="context", file_path=path
                     ),
                 )
+            )
+        return out
+
+    def fetch_external_lambdas(self) -> list[dict[str, Any]]:
+        df = self._read_frame("external_lambdas")
+        if df is None:
+            return []
+        path = self._find_file("external_lambdas")
+        for col in ("external_match_key", "model_tag", "lambda_home", "lambda_away"):
+            if col not in df.columns:
+                raise AdapterError(f"external_lambdas missing column: {col}")
+        out = []
+        for _, row in df.iterrows():
+            prov = self._provenance_from_row(row, file_stem="external_lambdas", file_path=path)
+            out.append(
+                {
+                    "external_match_key": _req_str(row["external_match_key"], "external_match_key"),
+                    "model_tag": _req_str(row["model_tag"], "model_tag"),
+                    "lambda_home": float(row["lambda_home"]),
+                    "lambda_away": float(row["lambda_away"]),
+                    "note": _opt_str(row.get("note")),
+                    "provenance": prov,
+                }
+            )
+        return out
+
+    def fetch_league_ht_priors(self) -> list[dict[str, Any]]:
+        df = self._read_frame("league_ht_priors")
+        if df is None:
+            return []
+        path = self._find_file("league_ht_priors")
+        for col in ("league_code", "n_matches", "sum_ht_goals", "sum_ft_goals"):
+            if col not in df.columns:
+                raise AdapterError(f"league_ht_priors missing column: {col}")
+        out = []
+        for _, row in df.iterrows():
+            prov = self._provenance_from_row(row, file_stem="league_ht_priors", file_path=path)
+            out.append(
+                {
+                    "league_code": _req_str(row["league_code"], "league_code"),
+                    "n_matches": _req_int(row["n_matches"], "n_matches"),
+                    "sum_ht_goals": _req_int(row["sum_ht_goals"], "sum_ht_goals"),
+                    "sum_ft_goals": _req_int(row["sum_ft_goals"], "sum_ft_goals"),
+                    "window_from": _opt_str(row.get("window_from")),
+                    "window_to": _opt_str(row.get("window_to")),
+                    "provenance": prov,
+                }
             )
         return out
 
