@@ -1,8 +1,189 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, type MatchRow } from '../api'
 import { useApp } from '../state'
+import { PLAY_LABELS, pct, selectionLabel } from '../format'
 
-export default function ParlaysPage() {
+const JC_MAX: Record<string, number> = { '1x2': 8, handicap: 8, total_goals: 6, correct_score: 4, htft: 4 }
+
+function MixedParlay() {
+  const { cart, removeLeg, updateLegOdds, clearCart } = useApp()
+  const [sizes, setSizes] = useState<number[]>([2])
+  const [multiplier, setMultiplier] = useState(1)
+  const [result, setResult] = useState<any>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const nMatches = new Set(cart.map((l) => l.match_id)).size
+  const maxLegs = cart.length ? Math.min(8, ...cart.map((l) => JC_MAX[l.play_type] ?? 8)) : 8
+
+  const run = async () => {
+    setErr(null)
+    setResult(null)
+    try {
+      setResult(await api.mixedParlay({ legs: cart, sizes, stake_per_ticket: 2, multiplier }))
+    } catch (e: any) {
+      setErr(String(e?.detail?.message || e?.detail || e.message || e))
+    }
+  }
+
+  return (
+    <div className="panel">
+      <h2>自选混合过关（M串1）</h2>
+      <p className="muted">
+        在比赛深度页把任意玩法的选项「加入过关」。同场可多选（复式拆成不同注）。竞彩最多关数：胜平负/让球 8、总进球 6、比分/半全场 4；混合时取最小值。
+        系统不替你挑选项，只算注数、组合 SP、独立近似概率和期望。
+      </p>
+      {cart.length === 0 ? (
+        <div className="empty">
+          过关单为空。去 <Link to="/">比赛首页</Link> 打开深度分析添加选项。
+        </div>
+      ) : (
+        <>
+          <table>
+            <thead>
+              <tr>
+                <th>选项</th>
+                <th>玩法</th>
+                <th>手填 SP（导入里没有时必填）</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {cart.map((l) => (
+                <tr key={`${l.match_id}-${l.play_type}-${l.selection_key}`}>
+                  <td>{l.label || `${l.match_id} ${selectionLabel(l.play_type, l.selection_key)}`}</td>
+                  <td>{PLAY_LABELS[l.play_type]}</td>
+                  <td>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="1.01"
+                      placeholder="留空=用导入 SP"
+                      value={l.odds_decimal ?? ''}
+                      onChange={(e) => updateLegOdds(l, e.target.value ? Number(e.target.value) : null)}
+                      style={{ width: 130 }}
+                    />
+                  </td>
+                  <td>
+                    <button onClick={() => removeLeg(l)}>移除</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="filters" style={{ marginTop: 10 }}>
+            <span className="muted">
+              {nMatches} 场 · 本单最多 {maxLegs} 关 · 过关方式：
+            </span>
+            {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <label key={n} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                <input
+                  type="checkbox"
+                  disabled={n > nMatches || n > maxLegs}
+                  checked={sizes.includes(n)}
+                  onChange={() => setSizes((s) => (s.includes(n) ? s.filter((x) => x !== n) : [...s, n]))}
+                />
+                {n}串1
+              </label>
+            ))}
+            <label>
+              倍数{' '}
+              <input
+                type="number"
+                min={1}
+                value={multiplier}
+                onChange={(e) => setMultiplier(Math.max(1, Number(e.target.value) || 1))}
+                style={{ width: 70 }}
+              />
+            </label>
+            <button className="primary" disabled={!sizes.length || nMatches < 2} onClick={() => void run()}>
+              计算过关
+            </button>
+            <button onClick={clearCart}>清空</button>
+          </div>
+        </>
+      )}
+      {err && <div className="banner">{err}</div>}
+      {result && (
+        <div style={{ marginTop: 12 }}>
+          {result.leg_errors?.length > 0 && (
+            <div className="banner">
+              以下选项未计入：
+              {result.leg_errors.map((e: any) => `${e.match_id} ${PLAY_LABELS[e.play_type] || e.play_type}:${e.selection_key} → ${e.code} ${e.message}`).join('；')}
+            </div>
+          )}
+          {!result.ok ? (
+            <div className="empty">{result.message}</div>
+          ) : (
+            <>
+              {result.research_only && (
+                <div className="banner">研究用：含外部 λ / 手填 SP / 数据不完整的选项，不构成正式价值结论。</div>
+              )}
+              {result.code === 'NO_POSITIVE_EV' && <div className="empty">{result.message}</div>}
+              <div className="grid-3" style={{ margin: '10px 0' }}>
+                <div className="stat">
+                  <div className="label">注数 / 总投入</div>
+                  <div className="value">
+                    {result.summary.n_tickets} 注 / ¥{result.summary.total_stake.toFixed(0)}
+                  </div>
+                </div>
+                <div className="stat">
+                  <div className="label">模型期望回报 / 期望盈亏</div>
+                  <div className="value">
+                    ¥{result.summary.expected_return.toFixed(2)} / {result.summary.expected_profit.toFixed(2)}
+                  </div>
+                </div>
+                <div className="stat">
+                  <div className="label">单注最高奖金</div>
+                  <div className="value">¥{result.summary.max_single_return.toFixed(2)}</div>
+                </div>
+              </div>
+              {result.summary.skipped?.length > 0 && (
+                <p className="muted">未出注：{result.summary.skipped.join('；')}</p>
+              )}
+              {result.correlation_risks?.length > 0 && (
+                <div className="banner">相关风险：{result.correlation_risks.join('；')}</div>
+              )}
+              <table>
+                <thead>
+                  <tr>
+                    <th>关数</th>
+                    <th>组合</th>
+                    <th>组合 SP</th>
+                    <th>模型概率（独立近似）</th>
+                    <th>EV</th>
+                    <th>中奖奖金</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.tickets.slice(0, 200).map((t: any, i: number) => (
+                    <tr key={i}>
+                      <td>{t.size}串1</td>
+                      <td style={{ fontSize: 12 }}>{t.legs.join(' × ')}</td>
+                      <td className="mono">{t.combined_odds.toFixed(2)}</td>
+                      <td className="mono">{pct(t.combined_prob, 2)}</td>
+                      <td className="mono" style={{ color: t.ev > 0 ? 'var(--ok)' : undefined }}>
+                        {t.ev.toFixed(3)}
+                      </td>
+                      <td className="mono">¥{t.return_if_win.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {result.tickets.length > 200 && <p className="muted">仅显示前 200 注（按 EV 排序）。</p>}
+              <ul className="muted" style={{ fontSize: 12 }}>
+                {result.notes?.map((n: string) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function AutoParlays() {
   const { includeSimulated, minEv, riskPref } = useApp()
   const [matches, setMatches] = useState<MatchRow[]>([])
   const [selected, setSelected] = useState<number[]>([])
@@ -21,8 +202,7 @@ export default function ParlaysPage() {
     setErr(null)
     try {
       const ids = selected.length ? selected : matches.filter((m) => m.completeness_passed).map((m) => m.id)
-      const out = await api.parlays(ids, minEv)
-      setResult(out)
+      setResult(await api.parlays(ids, minEv))
     } catch (e: any) {
       setErr(String(e?.detail?.message || e.message || e))
     }
@@ -30,9 +210,9 @@ export default function ParlaysPage() {
 
   return (
     <div className="panel">
-      <h2>串关方案</h2>
+      <h2>正式门禁串关（自动筛选）</h2>
       <p className="muted">
-        风险偏好：{riskPref}（min EV={minEv}）。仅使用完整度通过且满足 EV 规则的选项；无正期望时显示「没有合适机会」。
+        风险偏好：{riskPref}（min EV={minEv}）。只用完整度通过、非模拟、非外部 λ 的正 EV 选项（五个玩法都参与）；无正期望时显示「没有合适机会」。
       </p>
       <div className="filters">
         {matches.map((m) => (
@@ -41,9 +221,7 @@ export default function ParlaysPage() {
             <span className="mono">{m.jc_match_no || m.id}</span>
           </label>
         ))}
-        <button className="primary" onClick={() => void run()}>
-          生成 2/3/6 串
-        </button>
+        <button onClick={() => void run()}>生成 2/3/6 串</button>
       </div>
       {err && <div className="banner">{err}</div>}
       {result && (!result.plans || result.plans.length === 0) && (
@@ -52,37 +230,35 @@ export default function ParlaysPage() {
       {result?.plans?.map((p: any, idx: number) => (
         <div key={idx} className="panel" style={{ background: 'var(--bg1)' }}>
           <h3>
-            {p.parlay_type} · 组合赔率 {p.combined_odds?.toFixed?.(3) ?? p.combined_odds} · EV{' '}
-            {p.combined_ev?.toFixed?.(3)}
+            {p.parlay_type} · 组合赔率 {p.combined_odds?.toFixed?.(3)} · EV {p.combined_ev?.toFixed?.(3)}
           </h3>
           <p className="muted">联合概率（独立近似）{p.combined_prob?.toFixed?.(5)}</p>
-          {p.correlation_risks?.length > 0 && (
-            <div className="banner">相关风险：{p.correlation_risks.join('；')}</div>
-          )}
+          {p.correlation_risks?.length > 0 && <div className="banner">相关风险：{p.correlation_risks.join('；')}</div>}
           <table>
-            <thead>
-              <tr>
-                <th>编号</th>
-                <th>选项</th>
-                <th>赔率</th>
-                <th>模型概率</th>
-              </tr>
-            </thead>
             <tbody>
               {p.legs?.map((l: any, i: number) => (
                 <tr key={i}>
                   <td className="mono">{l.jc_match_no}</td>
                   <td>
-                    {l.play_type}:{l.selection_key}
+                    {PLAY_LABELS[l.play_type] || l.play_type}:{selectionLabel(l.play_type, l.selection_key)}
                   </td>
                   <td className="mono">{l.odds_decimal}</td>
-                  <td className="mono">{(l.model_prob * 100).toFixed(1)}%</td>
+                  <td className="mono">{pct(l.model_prob)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ))}
+    </div>
+  )
+}
+
+export default function ParlaysPage() {
+  return (
+    <div>
+      <MixedParlay />
+      <AutoParlays />
     </div>
   )
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type MatchRow } from '../api'
 import { useApp } from '../state'
+import { bj } from '../format'
 
 export default function MatchesPage() {
   const { includeSimulated, env } = useApp()
@@ -13,6 +14,37 @@ export default function MatchesPage() {
   const [oddsMax, setOddsMax] = useState('')
   const [kickoffFrom, setKickoffFrom] = useState('')
   const [upsetRisk, setUpsetRisk] = useState<'all' | 'high' | 'mid'>('all')
+  const [bundles, setBundles] = useState<{ name: string; tier: string; path: string }[]>([])
+  const [bundlePath, setBundlePath] = useState('')
+  const [importMsg, setImportMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    void api
+      .bundles()
+      .then((b) => {
+        const live = b.filter((x) => x.tier === 'live')
+        setBundles(live)
+        if (live.length) setBundlePath(live[live.length - 1].path)
+      })
+      .catch(() => setBundles([]))
+  }, [])
+
+  const importSelected = async () => {
+    if (!bundlePath) return
+    setImportMsg(null)
+    try {
+      const out = await api.importBundle(bundlePath)
+      const r = out.result
+      setImportMsg(
+        `已导入：比赛 ${r.matches}，SP ${r.odds}，外部λ ${r.external_lambdas}，联赛半场先验 ${r.league_ht_priors}` +
+          (r.deduplicated ? `，去重 ${r.deduplicated}` : '') +
+          (r.conflicts ? `，冲突拒收 ${r.conflicts}` : ''),
+      )
+      await load()
+    } catch (e: any) {
+      setImportMsg(`导入失败：${String(e?.detail?.message || e?.detail || e.message || e)}`)
+    }
+  }
 
   const load = async () => {
     setLoading(true)
@@ -44,7 +76,7 @@ export default function MatchesPage() {
         const h = r.odds_1x2?.H
         return h == null || h <= Number(oddsMax)
       })
-      .filter((r) => !kickoffFrom || r.kickoff_at >= kickoffFrom)
+      .filter((r) => !kickoffFrom || new Date(r.kickoff_at) >= new Date(kickoffFrom))
       .filter((r) => {
         if (upsetRisk === 'all') return true
         // 列表层用热门短赔近似爆冷关注度（深度页才有模型爆冷概率）
@@ -98,6 +130,20 @@ export default function MatchesPage() {
           <button onClick={() => void load()} disabled={loading}>
             刷新
           </button>
+          {bundles.length > 0 && (
+            <>
+              <select value={bundlePath} onChange={(e) => setBundlePath(e.target.value)} title="data/imports/live 下的赛日包">
+                {bundles.map((b) => (
+                  <option key={b.path} value={b.path}>
+                    赛日包 {b.name}
+                  </option>
+                ))}
+              </select>
+              <button className="primary" onClick={() => void importSelected()}>
+                导入赛日包
+              </button>
+            </>
+          )}
           {env === 'sandbox' && (
             <button
               className="primary"
@@ -110,18 +156,20 @@ export default function MatchesPage() {
             </button>
           )}
         </div>
+        {importMsg && <div className="banner">{importMsg}</div>}
         {err && <div className="banner">{err}</div>}
         {!loading && filtered.length === 0 ? (
-          <div className="empty">当前环境无比赛数据。live 请导入 CSV；sandbox 可加载演示夹具。</div>
+          <div className="empty">当前环境无比赛数据。live 请点「导入赛日包」；sandbox 可加载演示夹具。</div>
         ) : (
           <table>
             <thead>
               <tr>
                 <th>编号</th>
                 <th>联赛</th>
-                <th>开球</th>
+                <th>开球（北京时间）</th>
                 <th>对阵</th>
                 <th>胜平负赔率</th>
+                <th>赛程核验</th>
                 <th>完整度</th>
                 <th></th>
               </tr>
@@ -138,13 +186,21 @@ export default function MatchesPage() {
                     </button>
                   </td>
                   <td>{r.league_code || '—'}</td>
-                  <td className="mono">{r.kickoff_at}</td>
+                  <td className="mono">{bj(r.kickoff_at)}</td>
                   <td>
                     {r.home_team} vs {r.away_team}
                     {r.data_tier === 'simulated' && <span className="badge sandbox">simulated</span>}
                   </td>
                   <td className="mono">
                     {r.odds_1x2?.H ?? '—'} / {r.odds_1x2?.D ?? '—'} / {r.odds_1x2?.A ?? '—'}
+                  </td>
+                  <td>
+                    <span
+                      className={`badge ${r.fixture_verify_status?.startsWith('VERIFIED') ? 'ok' : 'danger'}`}
+                      title={r.fixture_ref || ''}
+                    >
+                      {r.fixture_verify_status?.startsWith('VERIFIED') ? '已核验' : '未核验'}
+                    </span>
                   </td>
                   <td>
                     <span className={`badge ${r.completeness_passed ? 'ok' : 'danger'}`}>

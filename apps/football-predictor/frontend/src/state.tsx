@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { ParlayLeg } from './api'
 
 export type EnvMode = 'live' | 'sandbox'
 export type RiskPref = '稳健' | '平衡' | '适度激进' | '高赔率博冷'
@@ -16,16 +17,34 @@ type Ctx = {
   setReserve: (n: number) => void
   includeSimulated: boolean
   minEv: number
+  cart: ParlayLeg[]
+  addLeg: (leg: ParlayLeg) => void
+  removeLeg: (leg: ParlayLeg) => void
+  updateLegOdds: (leg: ParlayLeg, odds: number | null) => void
+  clearCart: () => void
 }
+
+const sameLeg = (a: ParlayLeg, b: ParlayLeg) =>
+  a.match_id === b.match_id && a.play_type === b.play_type && a.selection_key === b.selection_key
 
 const AppCtx = createContext<Ctx | null>(null)
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [env, setEnv] = useState<EnvMode>('sandbox')
-  const [modelVersion, setModelVersion] = useState('poisson-dc-0.2.0')
+  const [env, setEnv] = useState<EnvMode>('live')
+  const [modelVersion, setModelVersion] = useState('poisson-dc-0.3.0')
   const [riskPref, setRiskPref] = useState<RiskPref>('平衡')
   const [bankroll, setBankroll] = useState(10000)
   const [reserve, setReserve] = useState(2000)
+  const [cart, setCart] = useState<ParlayLeg[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('parlay-cart') || '[]')
+    } catch {
+      return []
+    }
+  })
+  useEffect(() => {
+    localStorage.setItem('parlay-cart', JSON.stringify(cart))
+  }, [cart])
 
   const value = useMemo<Ctx>(() => {
     const minEv =
@@ -43,8 +62,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setReserve,
       includeSimulated: env === 'sandbox',
       minEv,
+      cart,
+      addLeg: (leg) => setCart((c) => (c.some((x) => sameLeg(x, leg)) ? c : [...c, leg])),
+      removeLeg: (leg) => setCart((c) => c.filter((x) => !sameLeg(x, leg))),
+      updateLegOdds: (leg, odds) =>
+        setCart((c) => c.map((x) => (sameLeg(x, leg) ? { ...x, odds_decimal: odds } : x))),
+      clearCart: () => setCart([]),
     }
-  }, [env, modelVersion, riskPref, bankroll, reserve])
+  }, [env, modelVersion, riskPref, bankroll, reserve, cart])
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>
 }

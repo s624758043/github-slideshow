@@ -1,37 +1,61 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ReactECharts from 'echarts-for-react'
 import { api } from '../api'
 import { useApp } from '../state'
+import { PLAY_LABELS, bj, pct, selectionLabel } from '../format'
+
+const PLAY_ORDER = ['1x2', 'handicap', 'total_goals', 'correct_score', 'htft'] as const
+
+function ProbTable({ probs, play }: { probs: Record<string, number>; play: string }) {
+  return (
+    <table>
+      <tbody>
+        {Object.entries(probs).map(([k, v]) => (
+          <tr key={k}>
+            <td style={{ width: 90 }}>{selectionLabel(play, k)}</td>
+            <td className="mono" style={{ width: 70 }}>
+              {pct(v)}
+            </td>
+            <td>
+              <div className="prob-bar">
+                <span style={{ width: `${Math.min(Number(v) * 100, 100)}%` }} />
+              </div>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
 
 export default function MatchDetailPage() {
   const { id } = useParams()
   const matchId = Number(id)
-  const { env } = useApp()
+  const { env, cart, addLeg, removeLeg } = useApp()
   const sandbox = env === 'sandbox'
   const [detail, setDetail] = useState<any>(null)
-  const [pred, setPred] = useState<any>(null)
-  const [value, setValue] = useState<any>(null)
-  const [market, setMarket] = useState('jc_sp')
+  const [mk, setMk] = useState<any>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [freezeMsg, setFreezeMsg] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    if (!matchId) return
+    try {
+      setErr(null)
+      const d = await api.match(matchId)
+      setDetail(d)
+      setMk(await api.markets(matchId, sandbox || d.match.data_tier === 'simulated'))
+    } catch (e: any) {
+      setErr(String(e?.detail?.message || e?.detail || e.message || e))
+    }
+  }, [matchId, sandbox])
 
   useEffect(() => {
-    if (!matchId) return
-    ;(async () => {
-      try {
-        setErr(null)
-        const d = await api.match(matchId)
-        setDetail(d)
-        const p = await api.predict(matchId, sandbox || d.match.data_tier === 'simulated')
-        setPred(p)
-        const v = await api.value(matchId, market, sandbox || d.match.data_tier === 'simulated')
-        setValue(v)
-      } catch (e: any) {
-        setErr(String(e?.detail?.message || e?.detail || e.message || e))
-      }
-    })()
-  }, [matchId, sandbox, market])
+    void load()
+  }, [load])
 
+  const pred = mk?.prediction
   const heatOption = useMemo(() => {
     if (!pred?.scores_top) return null
     const data: [number, number, number][] = []
@@ -53,6 +77,21 @@ export default function MatchDetailPage() {
   if (!detail) return <div className="muted">加载中…</div>
   const m = detail.match
   const comp = detail.completeness
+  const sel = pred?.param_selection || {}
+  const inCart = (play: string, key: string) =>
+    cart.some((l) => l.match_id === matchId && l.play_type === play && l.selection_key === key)
+  const primary = (mk?.freezes || []).find((f: any) => f.role === 'primary')
+
+  const doFreeze = async (role: 'primary' | 'control') => {
+    setFreezeMsg(null)
+    try {
+      const out = await api.freeze(matchId, role)
+      setFreezeMsg(`已冻结（${out.role}）sha256=${out.payload_sha256.slice(0, 12)}… · ${out.frozen_at}`)
+      await load()
+    } catch (e: any) {
+      setFreezeMsg(String(e?.detail?.message || e?.detail || e.message || e))
+    }
+  }
 
   return (
     <div>
@@ -64,26 +103,23 @@ export default function MatchDetailPage() {
           {m.jc_match_no || '无编号'} · {m.home_team} vs {m.away_team}
         </h2>
         <div className="muted mono">
-          {m.league_code} · {m.kickoff_at} · 让球 {m.handicap_line ?? '—'} · tier={m.data_tier}
+          {m.league_code} · 北京时间 {bj(m.kickoff_at)} · 让球 {m.handicap_line ?? '—'} · tier={m.data_tier}
         </div>
         <div className="muted">
-          来源 {m.source_name || '缺失'} · 采集 {m.collected_at || '缺失'}
-          {m.source_url ? ` · ${m.source_url}` : ''}
+          赛程核验：
+          <span className={`badge ${m.fixture_verify_status?.startsWith('VERIFIED') ? 'ok' : 'danger'}`}>
+            {m.fixture_verify_status || '未核验'}
+          </span>{' '}
+          <span className="mono" style={{ fontSize: 12 }}>
+            {m.fixture_ref || '无截图/官方 ID'}
+          </span>
         </div>
         <div className="row-actions" style={{ marginTop: 12 }}>
-          <select
-            value={market}
-            onChange={(e) => {
-              setValue(null)
-              setMarket(e.target.value)
-            }}
-          >
-            <option value="jc_sp">竞彩 SP</option>
-            <option value="overseas">海外</option>
-            <option value="exchange">交易市场</option>
-          </select>
+          <button className="primary" disabled={!!primary} onClick={() => void doFreeze('primary')}>
+            {primary ? '已有主冻结' : '赛前冻结（主版本）'}
+          </button>
+          <button onClick={() => void doFreeze('control')}>登记对照版本</button>
           <button
-            className="primary"
             onClick={async () => {
               const blob = (await api.exportAnalysis(matchId, sandbox || m.data_tier === 'simulated')) as Blob
               const url = URL.createObjectURL(blob)
@@ -97,12 +133,19 @@ export default function MatchDetailPage() {
             导出 Excel 报告
           </button>
         </div>
+        {freezeMsg && <div className="banner">{freezeMsg}</div>}
+        {primary && (
+          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+            主冻结：{primary.frozen_at} · {primary.model_version} · sha256 {primary.payload_sha256.slice(0, 16)}…
+            （每场只允许一个主冻结；其他版本只能登记为对照）
+          </div>
+        )}
       </div>
 
       <div className="panel">
         <h3>数据完整性</h3>
         {!comp.passed && (
-          <div className="banner">数据不完整，不输出下注价值判断（研究用概率仍可展示）。</div>
+          <div className="banner">数据不完整，不输出正式下注价值判断（研究用概率仍可展示）。</div>
         )}
         <ul>
           {comp.items?.map((i: any) => (
@@ -113,28 +156,182 @@ export default function MatchDetailPage() {
         </ul>
       </div>
 
+      {!pred ? (
+        <div className="muted">计算中…</div>
+      ) : pred.probability_status !== 'OK' ? (
+        <div className="panel">
+          <h3>概率</h3>
+          <div className="banner">NO_PROBABILITY：{pred.probability_reason}</div>
+          <p className="muted">样本池：{sel.reason}</p>
+        </div>
+      ) : (
+        <>
+          <div className="panel">
+            <h3>λ 来源与样本</h3>
+            <div className="grid-3">
+              <div className="stat">
+                <div className="label">λ 主 / 客</div>
+                <div className="value">
+                  {pred.lambda_home?.toFixed(3)} / {pred.lambda_away?.toFixed(3)}
+                </div>
+              </div>
+              <div className="stat">
+                <div className="label">λ 来源</div>
+                <div className="value" style={{ fontSize: '1rem' }}>
+                  {sel.lambda_source === 'external' ? `外部冻结 λ（${sel.external_model_tag}）` : '本系统同联赛模型'}
+                </div>
+              </div>
+              <div className="stat">
+                <div className="label">同联赛样本 主场/客场</div>
+                <div className="value">
+                  {pred.home_sample_size} / {pred.away_sample_size}
+                </div>
+              </div>
+            </div>
+            <p className="muted">λ：{sel.lambda_reason}</p>
+            <p className="muted">样本池：{sel.reason}</p>
+            {pred.research_only && <div className="banner">研究用概率：{(pred.notes || []).join('；')}</div>}
+          </div>
+
+          <div className="grid-2">
+            <div className="panel">
+              <h3>原始联合分布（Dixon-Coles 比分矩阵）</h3>
+              <p className="muted" style={{ fontSize: 12 }}>{pred.distribution_basis}</p>
+              {heatOption && <ReactECharts option={heatOption} style={{ height: 300 }} />}
+              <h4>胜平负 · 原始边际</h4>
+              <ProbTable probs={pred.one_x_two} play="1x2" />
+              <h4>让球胜平负（{pred.handicap_line}）</h4>
+              <ProbTable probs={pred.handicap} play="handicap" />
+              <h4>总进球</h4>
+              <ProbTable probs={pred.totals} play="total_goals" />
+            </div>
+            <div className="panel">
+              <h3>温度校准后胜平负（只作用于三项）</h3>
+              <p className="muted" style={{ fontSize: 12 }}>
+                方法 {pred.one_x_two_calibrated?.method} · T={pred.one_x_two_calibrated?.temperature} ·{' '}
+                {pred.one_x_two_calibrated?.applies_to}。比分/总进球/半全场不随之改变，不能与左栏边际混用；EV 用左栏原始联合分布。
+              </p>
+              <ProbTable probs={pred.one_x_two_calibrated?.probs || {}} play="1x2" />
+              <h3 style={{ marginTop: 16 }}>半全场</h3>
+              {pred.htft_status === 'OK' ? (
+                <>
+                  <p className="muted" style={{ fontSize: 12 }}>
+                    半场进球占比 α={sel.alpha_ht?.toFixed(3)}（{sel.ht_source}，{sel.ht_samples} 场）
+                  </p>
+                  <ProbTable probs={pred.htft} play="htft" />
+                </>
+              ) : (
+                <div className="banner">NOT_AVAILABLE：{pred.htft_reason}</div>
+              )}
+              <h4>爆冷</h4>
+              <table>
+                <tbody>
+                  <tr>
+                    <td>热门方</td>
+                    <td>{pred.upset?.favorite_side}</td>
+                  </tr>
+                  <tr>
+                    <td>弱队直接取胜</td>
+                    <td className="mono">{pct(pred.upset?.underdog_win)}</td>
+                  </tr>
+                  <tr>
+                    <td>热门不胜（平+负）</td>
+                    <td className="mono">{pct(pred.upset?.favorite_not_win)}</td>
+                  </tr>
+                  <tr>
+                    <td>让球爆冷</td>
+                    <td className="mono">{pct(pred.upset?.handicap_upset)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {mk && (
+        <div className="panel">
+          <h3>各玩法 SP / 模型概率 / EV（竞彩 SP）</h3>
+          <p className="muted">
+            无 SP 的选项可以先「加入过关」，到串关页手填当前 SP。研究用结果不构成正式价值结论。
+          </p>
+          {PLAY_ORDER.map((play) => {
+            const v = mk.plays?.[play]
+            if (!v) return null
+            const quoteBy: Record<string, any> = Object.fromEntries((v.quotes || []).map((q: any) => [q.selection_key, q]))
+            const keys = Object.keys(v.probs || {})
+            return (
+              <div key={play} data-play={play} style={{ marginBottom: 18 }}>
+                <h4>
+                  {PLAY_LABELS[play]}{' '}
+                  {v.research_only && <span className="badge warn">研究用</span>}{' '}
+                  {v.code && <span className="badge">{v.code}</span>}
+                </h4>
+                {!keys.length ? (
+                  <div className="muted">{v.prob_reason || v.message}</div>
+                ) : (
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>选项</th>
+                        <th>模型概率</th>
+                        <th>SP</th>
+                        <th>Fair Odds</th>
+                        <th>EV</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {keys.map((k) => {
+                        const q = quoteBy[k]
+                        const leg = {
+                          match_id: matchId,
+                          play_type: play,
+                          selection_key: k,
+                          label: `${m.jc_match_no} ${m.home_team}vs${m.away_team} ${PLAY_LABELS[play]}:${selectionLabel(play, k)}`,
+                        }
+                        return (
+                          <tr key={k}>
+                            <td>{selectionLabel(play, k)}</td>
+                            <td className="mono">{pct(v.probs[k])}</td>
+                            <td className="mono">{q?.odds_decimal ?? '—'}</td>
+                            <td className="mono">{(1 / Number(v.probs[k])).toFixed(2)}</td>
+                            <td className="mono" style={{ color: q && q.ev > 0 ? 'var(--ok)' : undefined }}>
+                              {q ? q.ev.toFixed(3) : '—'}
+                            </td>
+                            <td>
+                              {inCart(play, k) ? (
+                                <button onClick={() => removeLeg(leg)}>移出过关</button>
+                              ) : (
+                                <button onClick={() => addLeg(leg)}>加入过关</button>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
       <div className="grid-2">
         <div className="panel">
-          <h3>积分 / 战意相关（有来源才展示）</h3>
+          <h3>积分（有来源才展示）</h3>
           {detail.standings?.length ? (
             <table>
-              <thead>
-                <tr>
-                  <th>队</th>
-                  <th>积分</th>
-                  <th>排名</th>
-                  <th>来源</th>
-                  <th>时间</th>
-                </tr>
-              </thead>
               <tbody>
                 {detail.standings.map((s: any, idx: number) => (
                   <tr key={idx}>
                     <td>{s.team_id}</td>
                     <td>{s.points}</td>
                     <td>{s.rank}</td>
-                    <td>{s.source_name}</td>
-                    <td className="mono">{s.collected_at}</td>
+                    <td className="muted">
+                      {s.source_name} · {s.collected_at}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -147,14 +344,6 @@ export default function MatchDetailPage() {
           <h3>伤停</h3>
           {detail.injuries?.length ? (
             <table>
-              <thead>
-                <tr>
-                  <th>球员</th>
-                  <th>状态</th>
-                  <th>确认</th>
-                  <th>来源/时间</th>
-                </tr>
-              </thead>
               <tbody>
                 {detail.injuries.map((i: any, idx: number) => (
                   <tr key={idx}>
@@ -163,7 +352,6 @@ export default function MatchDetailPage() {
                     <td>
                       <span className={`badge ${i.confirm_state === 'confirmed' ? 'ok' : 'warn tag-unconfirmed'}`}>
                         {i.confirm_state}
-                        {i.confirm_state !== 'confirmed' ? '（未确认）' : ''}
                       </span>
                     </td>
                     <td className="muted">
@@ -174,99 +362,9 @@ export default function MatchDetailPage() {
               </tbody>
             </table>
           ) : (
-            <div className="muted">无伤停覆盖数据</div>
+            <div className="muted">无伤停覆盖数据（UNKNOWN，不代表无伤停）</div>
           )}
         </div>
-      </div>
-
-      {pred && (
-        <>
-          <div className="panel">
-            <h3>预期进球与主客场样本量</h3>
-            <div className="grid-3">
-              <div className="stat">
-                <div className="label">λ home</div>
-                <div className="value">{pred.lambda_home?.toFixed(3)}</div>
-              </div>
-              <div className="stat">
-                <div className="label">λ away</div>
-                <div className="value">{pred.lambda_away?.toFixed(3)}</div>
-              </div>
-              <div className="stat">
-                <div className="label">样本量 主/客</div>
-                <div className="value">
-                  {pred.home_sample_size} / {pred.away_sample_size}
-                </div>
-              </div>
-            </div>
-            <p className="muted">model_version={pred.model_version} · research_only={String(pred.research_only)}</p>
-            {heatOption && <ReactECharts option={heatOption} style={{ height: 320 }} />}
-            <p className="muted">尾部 other={pred.scores_top?.other?.toFixed?.(4) ?? pred.scores_top?.other}</p>
-          </div>
-
-          <div className="grid-2">
-            <div className="panel">
-              <h3>胜平负 / 让球 / 总进球</h3>
-              {Object.entries(pred.one_x_two || {}).map(([k, v]) => (
-                <div key={k}>
-                  {k}: {(Number(v) * 100).toFixed(1)}%
-                  <div className="prob-bar">
-                    <span style={{ width: `${Number(v) * 100}%` }} />
-                  </div>
-                </div>
-              ))}
-              <h4>让球</h4>
-              <pre className="mono muted">{JSON.stringify(pred.handicap, null, 2)}</pre>
-              <h4>总进球</h4>
-              <pre className="mono muted">{JSON.stringify(pred.totals, null, 2)}</pre>
-            </div>
-            <div className="panel">
-              <h3>半全场九种 / 爆冷</h3>
-              <pre className="mono muted">{JSON.stringify(pred.htft, null, 2)}</pre>
-              <h4>爆冷</h4>
-              <pre className="mono muted">{JSON.stringify(pred.upset, null, 2)}</pre>
-              <p className="muted">热门不胜 = 平局 + 弱队获胜</p>
-            </div>
-          </div>
-        </>
-      )}
-
-      <div className="panel">
-        <h3>单市场 EV（{market}）</h3>
-        {!value ? (
-          <div className="muted">加载中…</div>
-        ) : (
-          <>
-            {value.research_only && (
-              <div className="banner">研究用 / 非正式价值结论：{value.message}</div>
-            )}
-            {value.code === 'NO_SUITABLE_OPPORTUNITY' && (
-              <div className="empty">没有合适机会</div>
-            )}
-            <table>
-              <thead>
-                <tr>
-                  <th>选项</th>
-                  <th>模型概率</th>
-                  <th>赔率</th>
-                  <th>Fair Odds</th>
-                  <th>EV</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(value.quotes || []).map((q: any) => (
-                  <tr key={q.selection_key}>
-                    <td>{q.selection_key}</td>
-                    <td className="mono">{(q.model_prob * 100).toFixed(1)}%</td>
-                    <td className="mono">{q.odds_decimal}</td>
-                    <td className="mono">{q.fair_odds?.toFixed(3)}</td>
-                    <td className="mono">{q.ev?.toFixed(3)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        )}
       </div>
     </div>
   )

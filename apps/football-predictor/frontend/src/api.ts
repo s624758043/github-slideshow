@@ -32,11 +32,35 @@ export type MatchRow = {
   source_name?: string
   collected_at?: string
   odds_1x2: Record<string, number>
+  fixture_ref?: string
+  fixture_verify_status?: string
   completeness_passed: boolean
   completeness_items: { key: string; ok: boolean; detail: string }[]
 }
 
+export type ParlayLeg = {
+  match_id: number
+  play_type: string
+  selection_key: string
+  odds_decimal?: number | null
+  label?: string
+}
+
 export const api = {
+  markets: (id: number, sandbox: boolean) => req<any>(`/api/markets/${id}?sandbox=${sandbox}`),
+  mixedParlay: (body: { legs: ParlayLeg[]; sizes: number[]; stake_per_ticket: number; multiplier: number }) =>
+    req<any>('/api/parlays/mixed', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...body,
+        legs: body.legs.map(({ label: _label, ...l }) => ({ ...l, odds_decimal: l.odds_decimal || null })),
+      }),
+    }),
+  freeze: (id: number, role: 'primary' | 'control', note?: string) =>
+    req<any>(`/api/freeze/${id}`, { method: 'POST', body: JSON.stringify({ role, note }) }),
+  bundles: () => req<{ name: string; tier: string; path: string }[]>('/api/import/bundles'),
+  importBundle: (path: string) =>
+    req<any>('/api/import/bundle', { method: 'POST', body: JSON.stringify({ path }) }),
   health: () => req<{ status: string; milestone: string }>('/api/health'),
   matches: (includeSimulated: boolean) =>
     req<MatchRow[]>(`/api/matches?include_simulated=${includeSimulated}`),
