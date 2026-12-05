@@ -51,6 +51,7 @@ class ResolvedLeg:
     model_prob: float
     research_only: bool
     research_reasons: list[str]
+    warnings: list[str]
     kickoff_at: str
     league_code: Optional[str]
     home_team_id: int
@@ -67,6 +68,7 @@ class MixedParlayResult:
     tickets: list[dict[str, Any]] = field(default_factory=list)
     summary: dict[str, Any] = field(default_factory=dict)
     research_only: bool = True
+    warnings: list[str] = field(default_factory=list)
     correlation_risks: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -152,6 +154,7 @@ class MixedParlayService:
                 model_prob=float(probs[leg.selection_key]),
                 research_only=bool(reasons) or pred.research_only,
                 research_reasons=reasons,
+                warnings=list(getattr(pred, "warnings", []) or []),
                 kickoff_at=match.kickoff_at,
                 league_code=league.code if league else None,
                 home_team_id=match.home_team_id,
@@ -275,10 +278,22 @@ class MixedParlayService:
             ]
         )
         positive = [t for t in tickets if t["ev"] > 0]
+        all_research = bool(resolved) and all(r.research_only for r in resolved)
+        if all_research:
+            code = "RESEARCH_ONLY"
+            message = (
+                "研究用：全部腿均为研究用（外部 λ / 不完整数据 / 手填 SP 等），"
+                "数字仅供参考，不构成正式价值结论"
+            )
+        elif not positive:
+            code = "NO_POSITIVE_EV"
+            message = "没有合适机会：所有注的模型期望均 ≤ 0"
+        else:
+            code, message = None, "ok"
         return MixedParlayResult(
             ok=True,
-            code=None if positive else "NO_POSITIVE_EV",
-            message="ok" if positive else "没有合适机会：所有注的模型期望均 ≤ 0",
+            code=code,
+            message=message,
             legs=[asdict(r) for r in resolved],
             leg_errors=errors,
             tickets=sorted(tickets, key=lambda t: t["ev"], reverse=True),
@@ -291,14 +306,16 @@ class MixedParlayService:
                 "expected_profit": expected_return - total_stake,
                 "max_single_return": max(t["return_if_win"] for t in tickets),
                 "positive_ev_tickets": len(positive),
+                "actionable_positive_ev": 0 if research else len(positive),
                 "skipped": sorted(set(skipped)),
             },
             research_only=research,
+            warnings=sorted({w for r in resolved for w in r.warnings}),
             correlation_risks=risks,
             notes=[
                 "单注概率按跨场独立相乘近似；期望回报为各注期望之和（线性，不依赖独立假设）",
                 "同场多选只会出现在不同注里（复式拆分），同一注不含同场两个选项",
                 "实际奖金以出票时 SP 为准；竞彩单注奖金另有上限",
-                "研究用：存在外部 λ / 手填 SP / 数据不完整时不构成正式价值结论",
+                "研究用：全部腿研究用时 code=RESEARCH_ONLY；EV 不构成正式价值结论",
             ],
         )

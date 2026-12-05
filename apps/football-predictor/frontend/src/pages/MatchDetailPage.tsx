@@ -190,7 +190,19 @@ export default function MatchDetailPage() {
             </div>
             <p className="muted">λ：{sel.lambda_reason}</p>
             <p className="muted">样本池：{sel.reason}</p>
-            {pred.research_only && <div className="banner">研究用概率：{(pred.notes || []).join('；')}</div>}
+            {pred.research_only && (
+              <div className="banner">
+                研究用（RESEARCH_ONLY）：数字仅供参考，不构成正式价值结论。
+                {(pred.notes || []).join('；')}
+              </div>
+            )}
+            {(pred.warnings || []).length > 0 && (
+              <div className="banner">
+                {(pred.warnings as string[]).map((w) => (
+                  <div key={w}>{w}</div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid-2">
@@ -201,18 +213,37 @@ export default function MatchDetailPage() {
               <h4>胜平负 · 原始边际</h4>
               <ProbTable probs={pred.one_x_two} play="1x2" />
               <h4>让球胜平负（{pred.handicap_line}）</h4>
+              <p className="muted" style={{ fontSize: 12 }}>
+                {pred.handicap_note ||
+                  '让球：0–8 截断网格 + 尾部代理 (9,9)；相对 full_grid 可有约 0.1–0.3pp 差'}
+              </p>
               <ProbTable probs={pred.handicap} play="handicap" />
               <h4>总进球</h4>
               <ProbTable probs={pred.totals} play="total_goals" />
             </div>
             <div className="panel">
-              <h3>温度校准后胜平负（只作用于三项）</h3>
+              <h3>
+                {pred.one_x_two_calibrated?.calibrated
+                  ? pred.one_x_two_calibrated?.label || '温度校准后胜平负（只作用于三项）'
+                  : '未校准（T=1，占位）'}
+              </h3>
               <p className="muted" style={{ fontSize: 12 }}>
-                方法 {pred.one_x_two_calibrated?.method} · T={pred.one_x_two_calibrated?.temperature} ·{' '}
-                {pred.one_x_two_calibrated?.applies_to}。比分/总进球/半全场不随之改变，不能与左栏边际混用；EV 用左栏原始联合分布。
+                {pred.one_x_two_calibrated?.calibrated
+                  ? `方法 temperature · T=${pred.one_x_two_calibrated?.temperature} · 只改胜平负三项，不改比分格；EV 仍用左栏原始联合分布。`
+                  : '当前未拟合温度（T=1），本栏与左栏原始胜平负相同，仅作占位；不是已经校准过的结果。EV 用左栏原始联合分布。'}
               </p>
-              <ProbTable probs={pred.one_x_two_calibrated?.probs || {}} play="1x2" />
+              {pred.one_x_two_calibrated?.calibrated ? (
+                <ProbTable probs={pred.one_x_two_calibrated?.probs || {}} play="1x2" />
+              ) : (
+                <p className="muted" style={{ fontSize: 12 }}>
+                  与左栏「胜平负 · 原始边际」一致，此处不重复展示。
+                </p>
+              )}
               <h3 style={{ marginTop: 16 }}>半全场</h3>
+              <p className="muted" style={{ fontSize: 12 }}>
+                {pred.htft_model_note ||
+                  '半全场：同 λ 的独立半场+下半场模型，不是主比分矩阵边际'}
+              </p>
               {pred.htft_status === 'OK' ? (
                 <>
                   <p className="muted" style={{ fontSize: 12 }}>
@@ -253,20 +284,26 @@ export default function MatchDetailPage() {
         <div className="panel">
           <h3>各玩法 SP / 模型概率 / EV（竞彩 SP）</h3>
           <p className="muted">
-            无 SP 的选项可以先「加入过关」，到串关页手填当前 SP。研究用结果不构成正式价值结论。
+            无 SP 的选项可以先「加入过关」，到串关页手填当前 SP。研究用（RESEARCH_ONLY）结果不构成正式价值结论；正 EV 不会标成可行动绿色。
           </p>
           {PLAY_ORDER.map((play) => {
             const v = mk.plays?.[play]
             if (!v) return null
             const quoteBy: Record<string, any> = Object.fromEntries((v.quotes || []).map((q: any) => [q.selection_key, q]))
             const keys = Object.keys(v.probs || {})
+            const showGreen = !v.research_only && v.actionable
             return (
               <div key={play} data-play={play} style={{ marginBottom: 18 }}>
                 <h4>
                   {PLAY_LABELS[play]}{' '}
-                  {v.research_only && <span className="badge warn">研究用</span>}{' '}
+                  {v.research_only && <span className="badge warn">研究用 RESEARCH_ONLY</span>}{' '}
                   {v.code && <span className="badge">{v.code}</span>}
                 </h4>
+                {(v.warnings || []).length > 0 && (
+                  <div className="banner" style={{ fontSize: 12 }}>
+                    {(v.warnings as string[]).join('；')}
+                  </div>
+                )}
                 {!keys.length ? (
                   <div className="muted">{v.prob_reason || v.message}</div>
                 ) : (
@@ -277,7 +314,7 @@ export default function MatchDetailPage() {
                         <th>模型概率</th>
                         <th>SP</th>
                         <th>Fair Odds</th>
-                        <th>EV</th>
+                        <th>EV{v.research_only ? '（研究用）' : ''}</th>
                         <th></th>
                       </tr>
                     </thead>
@@ -296,7 +333,7 @@ export default function MatchDetailPage() {
                             <td className="mono">{pct(v.probs[k])}</td>
                             <td className="mono">{q?.odds_decimal ?? '—'}</td>
                             <td className="mono">{(1 / Number(v.probs[k])).toFixed(2)}</td>
-                            <td className="mono" style={{ color: q && q.ev > 0 ? 'var(--ok)' : undefined }}>
+                            <td className="mono" style={{ color: showGreen && q && q.ev > 0 ? 'var(--ok)' : undefined }}>
                               {q ? q.ev.toFixed(3) : '—'}
                             </td>
                             <td>

@@ -115,10 +115,21 @@ function MixedParlay() {
             <div className="empty">{result.message}</div>
           ) : (
             <>
-              {result.research_only && (
-                <div className="banner">研究用：含外部 λ / 手填 SP / 数据不完整的选项，不构成正式价值结论。</div>
+              {(result.code === 'RESEARCH_ONLY' || result.research_only) && (
+                <div className="banner">
+                  {result.code === 'RESEARCH_ONLY' ? 'RESEARCH_ONLY · ' : ''}
+                  {result.message || '研究用：含外部 λ / 手填 SP / 数据不完整，不构成正式价值结论。'}
+                  正 EV 仅作研究数字，不以绿色可行动样式展示。
+                </div>
               )}
               {result.code === 'NO_POSITIVE_EV' && <div className="empty">{result.message}</div>}
+              {(result.warnings || []).length > 0 && (
+                <div className="banner">
+                  {(result.warnings as string[]).map((w: string) => (
+                    <div key={w}>{w}</div>
+                  ))}
+                </div>
+              )}
               <div className="grid-3" style={{ margin: '10px 0' }}>
                 <div className="stat">
                   <div className="label">注数 / 总投入</div>
@@ -127,7 +138,9 @@ function MixedParlay() {
                   </div>
                 </div>
                 <div className="stat">
-                  <div className="label">模型期望回报 / 期望盈亏</div>
+                  <div className="label">
+                    模型期望回报 / 期望盈亏{result.research_only ? '（研究用）' : ''}
+                  </div>
                   <div className="value">
                     ¥{result.summary.expected_return.toFixed(2)} / {result.summary.expected_profit.toFixed(2)}
                   </div>
@@ -150,7 +163,7 @@ function MixedParlay() {
                     <th>组合</th>
                     <th>组合 SP</th>
                     <th>模型概率（独立近似）</th>
-                    <th>EV</th>
+                    <th>EV{result.research_only ? '（研究用）' : ''}</th>
                     <th>中奖奖金</th>
                   </tr>
                 </thead>
@@ -161,7 +174,13 @@ function MixedParlay() {
                       <td style={{ fontSize: 12 }}>{t.legs.join(' × ')}</td>
                       <td className="mono">{t.combined_odds.toFixed(2)}</td>
                       <td className="mono">{pct(t.combined_prob, 2)}</td>
-                      <td className="mono" style={{ color: t.ev > 0 ? 'var(--ok)' : undefined }}>
+                      <td
+                        className="mono"
+                        style={{
+                          color:
+                            !result.research_only && t.ev > 0 ? 'var(--ok)' : undefined,
+                        }}
+                      >
                         {t.ev.toFixed(3)}
                       </td>
                       <td className="mono">¥{t.return_if_win.toFixed(2)}</td>

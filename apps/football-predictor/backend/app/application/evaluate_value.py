@@ -29,6 +29,7 @@ from app.infrastructure import models as m
 PLAY_TYPES = ("1x2", "handicap", "total_goals", "correct_score", "htft")
 NO_PROBABILITY = "NO_PROBABILITY"
 NOT_AVAILABLE = "NOT_AVAILABLE"
+RESEARCH_ONLY = "RESEARCH_ONLY"
 
 
 @dataclass
@@ -45,6 +46,8 @@ class ValueEvalResult:
     probs: dict[str, float] = field(default_factory=dict)
     prob_status: str = "OK"
     prob_reason: Optional[str] = None
+    warnings: list[str] = field(default_factory=list)
+    actionable: bool = False  # True only when formal (non-research) positive EV exists
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -181,11 +184,17 @@ class EvaluateValue:
                 match_id=match_id,
                 market_type=market_type,
                 allowed=False,
-                code=gate.code or ("SIMULATED_DATA_BLOCKED" if sandbox else "RESEARCH_ONLY_EXTERNAL_LAMBDA"),
-                message=gate.message if not gate.allowed else "研究用：外部 λ 未经本系统回测",
+                code=RESEARCH_ONLY,
+                message=(
+                    gate.message
+                    if not gate.allowed
+                    else "研究用：外部 λ / 不完整数据等，数字仅供参考，不构成正式价值结论"
+                ),
                 quotes=quote_dicts,
                 positive=[],  # formal positive list empty when gated
                 research_only=True,
+                warnings=list(getattr(pred, "warnings", []) or []),
+                actionable=False,
                 **extra,
             )
 
@@ -206,6 +215,7 @@ class EvaluateValue:
                 )
             self.session.commit()
 
+        warn = list(getattr(pred, "warnings", []) or [])
         if not positive:
             return ValueEvalResult(
                 match_id=match_id,
@@ -216,6 +226,8 @@ class EvaluateValue:
                 quotes=quote_dicts,
                 positive=[],
                 research_only=False,
+                warnings=warn,
+                actionable=False,
                 **extra,
             )
 
@@ -228,5 +240,7 @@ class EvaluateValue:
             quotes=quote_dicts,
             positive=pos_dicts,
             research_only=False,
+            warnings=warn,
+            actionable=True,
             **extra,
         )

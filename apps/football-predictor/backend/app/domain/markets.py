@@ -102,7 +102,13 @@ def total_goals_probs(matrix: ScoreMatrix, *, max_bucket: int = 7) -> dict[str, 
 def handicap_three_way_probs(
     matrix: ScoreMatrix, line: float, *, tail_proxy: TailScoreProxy | None = None
 ) -> dict[str, float]:
-    """Integer / half lines. HC-09/10: include grid + tail proxy."""
+    """Integer / half lines. Uses 0..max_goals grid + TailScoreProxy for residual.
+
+    Unlike 1X2 / totals / correct score (which use full_grid), handicap settles the
+    truncated 0..max_goals cells then assigns the whole tail mass to the proxy score
+    (default 9-9). On a -1 line that proxy settles as lose, so high-λ matches bias
+    slightly toward handicap-away vs a pure full_grid sum (~0.1–0.3pp). Documented.
+    """
     if is_quarter_line(line):
         raise ValueError("use handicap_quarter_probs for quarter lines")
     proxy = tail_proxy or TailScoreProxy()

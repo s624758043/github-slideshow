@@ -47,9 +47,24 @@ PROB_OK = "OK"
 NO_PROBABILITY = "NO_PROBABILITY"
 NOT_AVAILABLE = "NOT_AVAILABLE"
 DISTRIBUTION_BASIS = (
-    "比分/总进球/让球/胜平负(原始) 均来自同一 Dixon-Coles 原始联合分布；"
-    "one_x_two_calibrated 只对胜平负三项做温度缩放，不改比分格，不得与原始边际混用"
+    "比分、总进球、胜平负(原始) 均来自同一 Dixon-Coles full_grid；"
+    "让球用 0–max_goals 截断网格 + 尾部代理比分 (9,9) 结算，与 full_grid 可有约 0.1–0.3pp 差；"
+    "半全场是同 λ 的独立半场+下半场模型，不是主矩阵边际，全场边际与胜平负可有约 1pp 差；"
+    "one_x_two_calibrated 只对胜平负三项做温度缩放，不改比分格；T=1 表示未校准占位"
 )
+HANDICAP_NOTE = (
+    "让球：0–8 截断网格 + 尾部代理 (9,9)；-1 盘下尾部整块算让负，相对 full_grid 略偏让负"
+)
+HTFT_MODEL_NOTE = (
+    "半全场：同 λ 的独立半场+下半场模型（α·λ 半场 + 状态相关下半场增量），"
+    "不是主比分矩阵的边际；全场边际与胜平负可有约 1 个百分点差"
+)
+MODEL_MARKET_DIVERGENCE = "MODEL_MARKET_DIVERGENCE"
+STALE_LAMBDA = "STALE_LAMBDA"
+DIVERGENCE_THRESHOLD = 0.20
+STALE_LAMBDA_DAYS = 60
+RESEARCH_ONLY = "RESEARCH_ONLY"
+
 
 
 @dataclass
@@ -85,6 +100,9 @@ class PredictionOutput:
     htft_status: str = PROB_OK
     htft_reason: Optional[str] = None
     param_selection: dict[str, Any] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    handicap_note: str = HANDICAP_NOTE
+    htft_model_note: str = HTFT_MODEL_NOTE
 
     def market_probs(self, play_type: str) -> Optional[dict[str, float]]:
         """Raw-joint-distribution probabilities for one play; None when unavailable."""
@@ -201,8 +219,16 @@ class PredictMatch:
             "method": "none" if temperature == 1.0 else "temperature",
             "temperature": temperature,
             "applies_to": "1x2 only",
+            "calibrated": temperature != 1.0,
+            "label": (
+                "未校准（T=1，占位）"
+                if temperature == 1.0
+                else f"温度校准后胜平负（T={temperature:g}，只作用于三项）"
+            ),
             "probs": temperature_scale_1x2(raw_1x2, temperature),
         }
+        warnings = self._lambda_warnings(match, ext, raw_1x2)
+        notes.extend(warnings)
         hc = handicap_three_way_probs(matrix, float(line))
         totals = total_goals_probs(matrix)
         scores = score_probs(matrix)
@@ -360,6 +386,7 @@ class PredictMatch:
             htft_status=htft_status,
             htft_reason=htft_reason,
             param_selection=selection,
+            warnings=warnings,
         )
 
     def _no_probability(
@@ -395,6 +422,50 @@ class PredictMatch:
             htft_reason="无比赛概率",
             param_selection=selection,
         )
+
+
+    def _lambda_warnings(
+        self, match: m.Match, ext: Optional[m.ExternalLambda], raw_1x2: dict[str, float]
+    ) -> list[str]:
+        """STALE_LAMBDA / MODEL_MARKET_DIVERGENCE — research hints, never buy advice."""
+        import re
+        from datetime import datetime, timezone
+
+        warnings: list[str] = []
+        if ext is not None:
+            note = ext.note or ""
+            m_last = re.search(r"last=(\d{4}-\d{2}-\d{2})", note)
+            if m_last:
+                last = datetime.strptime(m_last.group(1), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                kick = datetime.fromisoformat(match.kickoff_at.replace("Z", "+00:00"))
+                age = (kick - last).days
+                if age > STALE_LAMBDA_DAYS:
+                    warnings.append(
+                        f"{STALE_LAMBDA}: 外部 λ 最近完场 {m_last.group(1)}，"
+                        f"距开球 {age} 天 > {STALE_LAMBDA_DAYS}；状态可能过期"
+                    )
+        # Market de-vig vs model (1x2 only)
+        odds = self.session.scalars(
+            select(m.Odds).where(
+                m.Odds.match_id == match.id,
+                m.Odds.market_type == "jc_sp",
+                m.Odds.play_type == "1x2",
+            )
+        ).all()
+        by_sel = {o.selection_key: float(o.odds_decimal) for o in odds if o.odds_decimal}
+        if {"H", "D", "A"} <= set(by_sel):
+            inv = {k: 1.0 / by_sel[k] for k in "HDA"}
+            s_inv = sum(inv.values())
+            market = {k: inv[k] / s_inv for k in "HDA"}
+            for k in "HDA":
+                gap = abs(raw_1x2[k] - market[k])
+                if gap > DIVERGENCE_THRESHOLD:
+                    warnings.append(
+                        f"{MODEL_MARKET_DIVERGENCE}: 胜平负 {k} 模型 {raw_1x2[k]:.3f} "
+                        f"vs 去水市场 {market[k]:.3f}，差 {gap:.3f} > {DIVERGENCE_THRESHOLD}；需人工复核"
+                    )
+                    break
+        return warnings
 
     def _external_lambda(self, match_id: int) -> Optional[m.ExternalLambda]:
         return self.session.scalar(

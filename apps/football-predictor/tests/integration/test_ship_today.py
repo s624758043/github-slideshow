@@ -57,8 +57,14 @@ def test_live_bundle_all_plays(client_and_factory):
     assert pred["param_selection"]["ht_source"].startswith("league_ht_prior")
     assert len(pred["correct_score"]) == 31
     assert pred["one_x_two_calibrated"]["applies_to"] == "1x2 only"
+    assert pred["one_x_two_calibrated"]["calibrated"] is False
+    assert "未校准" in pred["one_x_two_calibrated"]["label"]
+    assert "独立半场" in pred["htft_model_note"] or "半场+下半场" in pred["htft_model_note"]
+    assert "尾部代理" in pred["handicap_note"] or "9,9" in pred["handicap_note"]
     plays = bundesliga["plays"]
     assert plays["1x2"]["quotes"] and plays["1x2"]["research_only"] is True
+    assert plays["1x2"]["code"] == "RESEARCH_ONLY"
+    assert plays["1x2"]["actionable"] is False
     assert plays["handicap"]["quotes"]
     for pt in ("total_goals", "correct_score", "htft"):
         assert plays[pt]["probs"], pt
@@ -86,6 +92,8 @@ def test_mixed_parlay_across_plays(client_and_factory):
     out = client.post("/api/parlays/mixed", json=body).json()
     assert out["ok"] is True
     assert out["research_only"] is True
+    assert out["code"] == "RESEARCH_ONLY"
+    assert out["summary"]["actionable_positive_ev"] == 0
     assert any(e["code"] == "NOT_AVAILABLE" for e in out["leg_errors"])  # J1 半全场
     # matches: a(1), b(2 picks), c(1) → 2串1: a-b 2 + a-c 1 + b-c 2 = 5; 3串1: 2
     assert out["summary"]["n_tickets"] == 7
@@ -215,3 +223,31 @@ def test_bundle_builder_rejects_unverified_and_conflicts(tmp_path):
         assert [r["jc_match_no"] for r in csv.DictReader(fh)] == ["周六001"]
     with (bundle / "external_lambdas.csv").open(encoding="utf-8") as fh:
         assert [r["external_match_key"] for r in csv.DictReader(fh)] == ["jc261205_周六001"]
+
+
+def test_research_only_and_stale_warnings(client_and_factory):
+    client, _ = client_and_factory
+    client.post("/api/import/bundle", json={"path": str(BUNDLE)})
+    # 004 A-League last=2026-05-23 → STALE; large model-market gap → DIVERGENCE
+    mid = _match_id(client, "周六004")
+    out = client.get(f"/api/markets/{mid}").json()
+    warns = " ".join(out["prediction"].get("warnings") or [])
+    assert "STALE_LAMBDA" in warns
+    assert "MODEL_MARKET_DIVERGENCE" in warns
+    assert out["plays"]["1x2"]["code"] == "RESEARCH_ONLY"
+    assert out["plays"]["1x2"]["actionable"] is False
+    # Mixed parlay on three research legs with big research EV → still RESEARCH_ONLY
+    a, b, c = (_match_id(client, n) for n in ("周六004", "周六017", "周六019"))
+    body = {
+        "legs": [
+            {"match_id": a, "play_type": "1x2", "selection_key": "A"},
+            {"match_id": b, "play_type": "1x2", "selection_key": "H"},
+            {"match_id": c, "play_type": "1x2", "selection_key": "H"},
+        ],
+        "sizes": [2, 3],
+    }
+    mix = client.post("/api/parlays/mixed", json=body).json()
+    assert mix["code"] == "RESEARCH_ONLY"
+    assert mix["research_only"] is True
+    assert mix["summary"]["actionable_positive_ev"] == 0
+    assert any(t["ev"] > 0 for t in mix["tickets"])  # research numbers may be positive
