@@ -78,7 +78,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ market_type: marketType, sandbox, play_type: '1x2' }),
     }),
-  parlays: (matchIds: number[], riskMinEv: number) =>
+  parlays: (matchIds: number[], riskMinEv: number, researchMode = false) =>
     req<any>('/api/parlays/generate', {
       method: 'POST',
       body: JSON.stringify({
@@ -86,6 +86,7 @@ export const api = {
         market_type: 'jc_sp',
         parlay_types: ['2x1', '3x1', '6x1'],
         min_ev: riskMinEv,
+        research_mode: researchMode,
       }),
     }),
   staking: (body: Record<string, unknown>) =>

@@ -284,14 +284,36 @@ export default function MatchDetailPage() {
         <div className="panel">
           <h3>各玩法 SP / 模型概率 / EV（竞彩 SP）</h3>
           <p className="muted">
-            无 SP 的选项可以先「加入过关」，到串关页手填当前 SP。研究用（RESEARCH_ONLY）结果不构成正式价值结论；正 EV 不会标成可行动绿色。
+            无 SP 的选项可「加入研究过关」后到串关页手填当前 SP（不造赔率）。研究用（RESEARCH_ONLY）结果不构成正式价值结论；正 EV 不会标成可行动绿色。
           </p>
+          {pred?.research_only && (
+            <div className="banner research-banner">
+              本场为研究用数据。点右侧琥珀色「加入研究过关」进入串关篮；或到串关页点「生成研究用 2/3/6 串」自动筛胜平负/让球已有 SP。
+            </div>
+          )}
           {PLAY_ORDER.map((play) => {
             const v = mk.plays?.[play]
             if (!v) return null
             const quoteBy: Record<string, any> = Object.fromEntries((v.quotes || []).map((q: any) => [q.selection_key, q]))
             const keys = Object.keys(v.probs || {})
             const showGreen = !v.research_only && v.actionable
+            const researchPlay = Boolean(v.research_only || pred?.research_only)
+            const withSp = keys.filter((k) => quoteBy[k]?.odds_decimal != null)
+            const bestKey =
+              withSp
+                .map((k) => ({ k, ev: Number(quoteBy[k]?.ev ?? -999) }))
+                .sort((a, b) => b.ev - a.ev)[0]?.k ?? keys[0]
+            const quickAdd = () => {
+              if (!bestKey) return
+              const q = quoteBy[bestKey]
+              addLeg({
+                match_id: matchId,
+                play_type: play,
+                selection_key: bestKey,
+                odds_decimal: q?.odds_decimal ?? null,
+                label: `${m.jc_match_no} ${m.home_team}vs${m.away_team} ${PLAY_LABELS[play]}:${selectionLabel(play, bestKey)}`,
+              })
+            }
             return (
               <div key={play} data-play={play} style={{ marginBottom: 18 }}>
                 <h4>
@@ -299,6 +321,42 @@ export default function MatchDetailPage() {
                   {v.research_only && <span className="badge warn">研究用 RESEARCH_ONLY</span>}{' '}
                   {v.code && <span className="badge">{v.code}</span>}
                 </h4>
+                {researchPlay && keys.length > 0 && (
+                  <div className="research-add-row">
+                    {inCart(play, bestKey) ? (
+                      <button
+                        onClick={() =>
+                          removeLeg({
+                            match_id: matchId,
+                            play_type: play,
+                            selection_key: bestKey,
+                          })
+                        }
+                      >
+                        移出研究过关
+                      </button>
+                    ) : (
+                      <button
+                        className="research-cta"
+                        data-testid={`add-research-${play}`}
+                        onClick={quickAdd}
+                        title={
+                          quoteBy[bestKey]?.odds_decimal != null
+                            ? `带入已有 SP ${quoteBy[bestKey].odds_decimal}`
+                            : '无 SP：加入后请在串关页手填'
+                        }
+                      >
+                        加入研究过关
+                        {bestKey ? `（${selectionLabel(play, bestKey)}）` : ''}
+                      </button>
+                    )}
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {quoteBy[bestKey]?.odds_decimal != null
+                        ? '一键加入当前玩法研究 EV 最高且已有 SP 的选项'
+                        : '本玩法暂无 SP，加入后需手填'}
+                    </span>
+                  </div>
+                )}
                 {(v.warnings || []).length > 0 && (
                   <div className="banner" style={{ fontSize: 12 }}>
                     {(v.warnings as string[]).join('；')}
@@ -325,6 +383,7 @@ export default function MatchDetailPage() {
                           match_id: matchId,
                           play_type: play,
                           selection_key: k,
+                          odds_decimal: q?.odds_decimal ?? null,
                           label: `${m.jc_match_no} ${m.home_team}vs${m.away_team} ${PLAY_LABELS[play]}:${selectionLabel(play, k)}`,
                         }
                         return (
@@ -340,7 +399,12 @@ export default function MatchDetailPage() {
                               {inCart(play, k) ? (
                                 <button onClick={() => removeLeg(leg)}>移出过关</button>
                               ) : (
-                                <button onClick={() => addLeg(leg)}>加入过关</button>
+                                <button
+                                  className={researchPlay ? 'research' : undefined}
+                                  onClick={() => addLeg(leg)}
+                                >
+                                  {researchPlay ? '加入研究过关' : '加入过关'}
+                                </button>
                               )}
                             </td>
                           </tr>

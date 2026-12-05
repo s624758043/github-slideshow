@@ -208,6 +208,8 @@ function AutoParlays() {
   const [selected, setSelected] = useState<number[]>([])
   const [result, setResult] = useState<any>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const research = Boolean(result?.research_only || result?.code === 'RESEARCH_ONLY')
 
   useEffect(() => {
     void api.matches(includeSimulated).then(setMatches).catch((e) => setErr(String(e)))
@@ -217,21 +219,41 @@ function AutoParlays() {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
 
-  const run = async () => {
+  const run = async (researchMode: boolean) => {
     setErr(null)
+    setLoading(true)
     try {
-      const ids = selected.length ? selected : matches.filter((m) => m.completeness_passed).map((m) => m.id)
-      setResult(await api.parlays(ids, minEv))
+      const ids = selected.length
+        ? selected
+        : researchMode
+          ? matches.map((m) => m.id)
+          : matches.filter((m) => m.completeness_passed).map((m) => m.id)
+      if (!ids.length) {
+        setResult({
+          plans: [],
+          code: researchMode ? 'RESEARCH_ONLY' : 'NO_SUITABLE_OPPORTUNITY',
+          research_only: researchMode,
+          message: researchMode
+            ? '无研究方案：当前无场次。请先在首页导入赛日包 jc_261205。'
+            : '没有合适机会：无完整度通过的场次',
+        })
+        return
+      }
+      setResult(await api.parlays(ids, minEv, researchMode))
     } catch (e: any) {
       setErr(String(e?.detail?.message || e.message || e))
+    } finally {
+      setLoading(false)
     }
   }
 
   return (
-    <div className="panel">
-      <h2>正式门禁串关（自动筛选）</h2>
+    <div className="panel" data-testid="auto-parlays">
+      <h2>自动筛选串关（2/3/6）</h2>
       <p className="muted">
-        风险偏好：{riskPref}（min EV={minEv}）。只用完整度通过、非模拟、非外部 λ 的正 EV 选项（五个玩法都参与）；无正期望时显示「没有合适机会」。
+        风险偏好：{riskPref}（min EV={minEv}）。
+        <strong>正式</strong>：仅完整度通过、非模拟、非外部 λ 的正 EV（五玩法）。
+        <strong>研究用</strong>：允许 RESEARCH_ONLY 场次；只用已有 SP 的胜平负/让球；缺 SP 跳过且不造赔率；结果非正式价值，不写稳胆/购买金额。
       </p>
       <div className="filters">
         {matches.map((m) => (
@@ -240,20 +262,55 @@ function AutoParlays() {
             <span className="mono">{m.jc_match_no || m.id}</span>
           </label>
         ))}
-        <button onClick={() => void run()}>生成 2/3/6 串</button>
+        <button onClick={() => void run(false)} disabled={loading}>
+          生成 2/3/6 串（正式门槛）
+        </button>
+        <button
+          className="research"
+          data-testid="generate-research-parlays"
+          onClick={() => void run(true)}
+          disabled={loading}
+          title="允许 research_only；仅胜平负/让球已有 SP"
+        >
+          生成研究用 2/3/6 串
+        </button>
       </div>
       {err && <div className="banner">{err}</div>}
+      {result && (result.code === 'RESEARCH_ONLY' || result.research_only) && (
+        <div className="banner research-banner">
+          RESEARCH_ONLY · {result.message || '研究计算，非正式价值结论。'} 不以绿色可行动样式展示；不写稳胆/购买金额。
+        </div>
+      )}
+      {result?.skipped?.length > 0 && (
+        <p className="muted" style={{ fontSize: 12 }}>
+          跳过：{(result.skipped as string[]).slice(0, 12).join('；')}
+          {result.skipped.length > 12 ? '…' : ''}
+        </p>
+      )}
       {result && (!result.plans || result.plans.length === 0) && (
         <div className="empty">{result.message || '没有合适机会'}</div>
       )}
       {result?.plans?.map((p: any, idx: number) => (
-        <div key={idx} className="panel" style={{ background: 'var(--bg1)' }}>
+        <div key={idx} className={`panel ${research ? 'research-plan' : ''}`} style={{ background: 'var(--bg1)' }}>
           <h3>
-            {p.parlay_type} · 组合赔率 {p.combined_odds?.toFixed?.(3)} · EV {p.combined_ev?.toFixed?.(3)}
+            {research && <span className="badge warn">研究用</span>}{' '}
+            {p.parlay_type} · 组合 SP {p.combined_odds?.toFixed?.(3)} · 研究 EV {p.combined_ev?.toFixed?.(3)}
           </h3>
-          <p className="muted">联合概率（独立近似）{p.combined_prob?.toFixed?.(5)}</p>
+          <p className="muted">
+            联合概率（独立近似）{p.combined_prob?.toFixed?.(5)}
+            {research ? ' · 研究计算，非正式价值' : ''}
+          </p>
           {p.correlation_risks?.length > 0 && <div className="banner">相关风险：{p.correlation_risks.join('；')}</div>}
           <table>
+            <thead>
+              <tr>
+                <th>编号</th>
+                <th>选项</th>
+                <th>已有 SP</th>
+                <th>模型概率</th>
+                {research && <th>研究 EV</th>}
+              </tr>
+            </thead>
             <tbody>
               {p.legs?.map((l: any, i: number) => (
                 <tr key={i}>
@@ -263,12 +320,20 @@ function AutoParlays() {
                   </td>
                   <td className="mono">{l.odds_decimal}</td>
                   <td className="mono">{pct(l.model_prob)}</td>
+                  {research && <td className="mono">{l.ev != null ? Number(l.ev).toFixed(3) : '—'}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ))}
+      {result?.notes?.length > 0 && (
+        <ul className="muted" style={{ fontSize: 12 }}>
+          {(result.notes as string[]).map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

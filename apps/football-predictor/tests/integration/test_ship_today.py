@@ -241,6 +241,42 @@ def test_bundle_builder_rejects_unverified_and_conflicts(tmp_path):
         assert [r["external_match_key"] for r in csv.DictReader(fh)] == ["jc261205_周六001"]
 
 
+def test_research_auto_parlays_from_jc_261205(client_and_factory):
+    """Today's 16 RESEARCH_ONLY matches still get non-empty research 2/3/6 plans via SP."""
+    client, _ = client_and_factory
+    client.post("/api/import/named", json={"name": "jc_261205", "tier": "live"})
+    rows = client.get("/api/matches").json()
+    assert len(rows) == 16
+    formal = client.post(
+        "/api/parlays/generate",
+        json={"match_ids": [r["id"] for r in rows], "min_ev": 0.0, "research_mode": False},
+    ).json()
+    assert formal.get("plans") == [] or formal.get("code") == "NO_SUITABLE_OPPORTUNITY"
+
+    research = client.post(
+        "/api/parlays/generate",
+        json={
+            "match_ids": [r["id"] for r in rows],
+            "min_ev": -1.0,  # research filter; still requires real SP on 1x2/handicap
+            "parlay_types": ["2x1", "3x1", "6x1"],
+            "research_mode": True,
+        },
+    ).json()
+    assert research["code"] == "RESEARCH_ONLY"
+    assert research["research_only"] is True
+    assert "研究" in research["message"]
+    assert research["plans"], research.get("message")
+    assert all(p.get("research_only") for p in research["plans"])
+    plays = {leg["play_type"] for p in research["plans"] for leg in p["legs"]}
+    assert plays <= {"1x2", "handicap"}
+    assert all(leg["odds_decimal"] and leg["odds_decimal"] > 1 for p in research["plans"] for leg in p["legs"])
+    # research path must not invent odds or attach formal stake / bankroll fields
+    for p in research["plans"]:
+        assert "stake" not in p and "bankroll" not in p and "purchase" not in p
+        assert "稳胆" not in (p.get("parlay_type") or "")
+    assert any("不写稳胆" in n for n in (research.get("notes") or []))
+
+
 def test_research_only_and_stale_warnings(client_and_factory):
     client, _ = client_and_factory
     client.post("/api/import/bundle", json={"path": str(BUNDLE)})

@@ -35,7 +35,28 @@ button, input, select {
 }
 button { cursor: pointer; }
 button.primary { background: #1f6f5b; border-color: #2a8f74; }
+button.research {
+  background: rgba(107, 83, 32, 0.35);
+  border-color: #8a6a28;
+  color: #f0d48a;
+}
+button.research-cta {
+  background: rgba(107, 83, 32, 0.45);
+  border-color: #c4a035;
+  color: #ffe9a8;
+  font-weight: 600;
+  padding: 0.45rem 0.85rem;
+}
 button:disabled { opacity: 0.5; cursor: not-allowed; }
+.research-banner { border-color: #8a6a28; }
+.research-plan { border-style: dashed; border-color: #6b5320; }
+.research-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.35rem 0 0.75rem;
+}
 
 .app-shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100%; }
 .sidebar {

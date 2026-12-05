@@ -70,6 +70,10 @@ class ParlayRequest(BaseModel):
     market_type: str = "jc_sp"
     parlay_types: list[str] = Field(default_factory=lambda: ["2x1", "3x1", "6x1"])
     min_ev: float = 0.0
+    research_mode: bool = Field(
+        False,
+        description="True: allow RESEARCH_ONLY matches; only 1x2/handicap with existing SP; no formal persist",
+    )
 
 
 class MixedLeg(BaseModel):
@@ -166,6 +170,7 @@ def create_app(
             market_type=body.market_type,
             parlay_types=tuple(body.parlay_types),  # type: ignore[arg-type]
             min_ev=body.min_ev,
+            research_mode=body.research_mode,
         ).as_dict()
 
     @app.post("/api/parlays/mixed")
