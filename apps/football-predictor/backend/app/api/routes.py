@@ -44,6 +44,19 @@ class NamedImportRequest(BaseModel):
     tier: str = Field("live", description="live or sandbox")
 
 
+class SpPackImportRequest(BaseModel):
+    bundle_name: str = Field("jc_261205", description="Verified live bundle folder name")
+    tier: str = Field("live", description="live or sandbox")
+    ocr_dir: Optional[str] = Field(
+        None,
+        description="Optional absolute/relative dir of ocr_*.json; default <bundle>/source/sp_import",
+    )
+    dry_run: bool = False
+    then_import_bundle: bool = Field(
+        True, description="After merging odds CSV, run CSV import into DB"
+    )
+
+
 class EmitConclusionRequest(BaseModel):
     match_id: int
     market_type: str = "jc_sp"
@@ -271,6 +284,61 @@ def create_app(
             "result": result.__dict__,
             "adapter_health": adapter.health().__dict__,
         }
+
+    @app.post("/api/import/sp-pack")
+    def import_sp_pack(body: SpPackImportRequest, db: Session = Depends(get_db)) -> dict:
+        """Merge OCR SP JSON into a verified bundle (team check; conflicts rejected)."""
+        import json
+
+        from app.application.sp_pack_import import (
+            legs_from_ocr_doc,
+            merge_sp_pack,
+            write_report_files,
+        )
+
+        if body.tier not in {"live", "sandbox"}:
+            raise HTTPException(status_code=400, detail="tier must be live or sandbox")
+        name = Path(body.bundle_name).name
+        bundle = (_imports_root() / body.tier / name).resolve()
+        root = _imports_root().resolve()
+        if root not in bundle.parents and bundle != root:
+            raise HTTPException(status_code=400, detail="bundle outside imports root")
+        if not bundle.is_dir():
+            raise HTTPException(status_code=404, detail=f"bundle not found: {body.tier}/{name}")
+
+        ocr_dir = Path(body.ocr_dir) if body.ocr_dir else (bundle / "source" / "sp_import")
+        if not ocr_dir.is_dir():
+            raise HTTPException(status_code=404, detail=f"ocr dir not found: {ocr_dir}")
+        legs = []
+        loaded = []
+        for p in sorted(ocr_dir.glob("ocr_*.json")):
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            play = doc.get("play_type") or p.stem.replace("ocr_", "")
+            legs.extend(legs_from_ocr_doc(doc, play_type=play, source_file=p.name))
+            loaded.append(str(p))
+        if not legs:
+            raise HTTPException(status_code=400, detail="no OCR SP legs found")
+
+        report = merge_sp_pack(bundle=bundle, legs=legs, dry_run=body.dry_run)
+        report_path = write_report_files(
+            bundle, report, {"api": True, "loaded": loaded, "dry_run": body.dry_run}
+        )
+        out: dict = {
+            "bundle": str(bundle),
+            "loaded": loaded,
+            "report": report.as_dict(),
+            "report_path": str(report_path),
+            "dry_run": body.dry_run,
+        }
+        if body.then_import_bundle and not body.dry_run:
+            sandbox = body.tier == "sandbox" or is_sandbox_path(bundle)
+            force_tier = DataTier.SIMULATED if sandbox else forced_tier_for_path(bundle)
+            adapter = CsvExcelAdapter(bundle, force_tier=force_tier)
+            result = ImportService(db).import_bundle(
+                adapter, FetchWindow(), source_path=str(bundle)
+            )
+            out["import_result"] = result.__dict__
+        return out
 
     @app.post("/api/staking/allocate")
     def staking_allocate(body: StakingRequest, db: Session = Depends(get_db)) -> dict:

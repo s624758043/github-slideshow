@@ -40,7 +40,14 @@ curl -sS -X POST http://127.0.0.1:8000/api/import/named \
 curl -sS -X POST http://127.0.0.1:8000/api/import/bundle \
   -H 'Content-Type: application/json' \
   -d '{"path":"data/imports/live/jc_261205"}'
+
+# 比分/总球/半全场等 OCR SP 合并（对阵校验，冲突拒收）后再入库
+curl -sS -X POST http://127.0.0.1:8000/api/import/sp-pack \
+  -H 'Content-Type: application/json' \
+  -d '{"bundle_name":"jc_261205","tier":"live","then_import_bundle":true}'
 ```
+
+玩法 SP 自动导入（Windows 落盘 → 云端校验）见 Project Context `docs/AUTO_SP_IMPORT.md`；本期截图导入明细见 `docs/JC261205_SCORE_SP_IMPORT.md`。
 
 数据库默认写在当前目录 `football_predictor_m1.db`（可用 `FP_DATABASE_URL` 改）。旧库会自动补新列，不丢数据。
 开发模式：另开终端 `cd frontend && npm run dev`，访问 <http://127.0.0.1:5173>（`/api` 代理到 8000）。
