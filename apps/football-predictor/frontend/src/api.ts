@@ -58,9 +58,12 @@ export const api = {
     }),
   freeze: (id: number, role: 'primary' | 'control', note?: string) =>
     req<any>(`/api/freeze/${id}`, { method: 'POST', body: JSON.stringify({ role, note }) }),
-  bundles: () => req<{ name: string; tier: string; path: string }[]>('/api/import/bundles'),
+  bundles: () =>
+    req<{ name: string; tier: string; path: string; has_matches?: boolean }[]>('/api/import/bundles'),
   importBundle: (path: string) =>
     req<any>('/api/import/bundle', { method: 'POST', body: JSON.stringify({ path }) }),
+  importNamed: (name: string, tier: 'live' | 'sandbox' = 'live') =>
+    req<any>('/api/import/named', { method: 'POST', body: JSON.stringify({ name, tier }) }),
   health: () => req<{ status: string; milestone: string }>('/api/health'),
   matches: (includeSimulated: boolean) =>
     req<MatchRow[]>(`/api/matches?include_simulated=${includeSimulated}`),

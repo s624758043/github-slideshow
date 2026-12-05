@@ -4,6 +4,10 @@ import { api, type MatchRow } from '../api'
 import { useApp } from '../state'
 import { bj } from '../format'
 
+const FALLBACK_LIVE_BUNDLE = 'jc_261205'
+
+type BundleOpt = { name: string; tier: string; path: string; has_matches?: boolean }
+
 export default function MatchesPage() {
   const { includeSimulated, env } = useApp()
   const [rows, setRows] = useState<MatchRow[]>([])
@@ -14,8 +18,9 @@ export default function MatchesPage() {
   const [oddsMax, setOddsMax] = useState('')
   const [kickoffFrom, setKickoffFrom] = useState('')
   const [upsetRisk, setUpsetRisk] = useState<'all' | 'high' | 'mid'>('all')
-  const [bundles, setBundles] = useState<{ name: string; tier: string; path: string }[]>([])
-  const [bundlePath, setBundlePath] = useState('')
+  const [bundles, setBundles] = useState<BundleOpt[]>([])
+  const [bundleName, setBundleName] = useState(FALLBACK_LIVE_BUNDLE)
+  const [importing, setImporting] = useState(false)
   const [importMsg, setImportMsg] = useState<string | null>(null)
 
   useEffect(() => {
@@ -24,27 +29,19 @@ export default function MatchesPage() {
       .then((b) => {
         const live = b.filter((x) => x.tier === 'live')
         setBundles(live)
-        if (live.length) setBundlePath(live[live.length - 1].path)
+        if (live.length) {
+          const preferred =
+            live.find((x) => x.name === FALLBACK_LIVE_BUNDLE) || live[live.length - 1]
+          setBundleName(preferred.name)
+        } else {
+          setBundleName(FALLBACK_LIVE_BUNDLE)
+        }
       })
-      .catch(() => setBundles([]))
+      .catch(() => {
+        setBundles([])
+        setBundleName(FALLBACK_LIVE_BUNDLE)
+      })
   }, [])
-
-  const importSelected = async () => {
-    if (!bundlePath) return
-    setImportMsg(null)
-    try {
-      const out = await api.importBundle(bundlePath)
-      const r = out.result
-      setImportMsg(
-        `已导入：比赛 ${r.matches}，SP ${r.odds}，外部λ ${r.external_lambdas}，联赛半场先验 ${r.league_ht_priors}` +
-          (r.deduplicated ? `，去重 ${r.deduplicated}` : '') +
-          (r.conflicts ? `，冲突拒收 ${r.conflicts}` : ''),
-      )
-      await load()
-    } catch (e: any) {
-      setImportMsg(`导入失败：${String(e?.detail?.message || e?.detail || e.message || e)}`)
-    }
-  }
 
   const load = async () => {
     setLoading(true)
@@ -63,6 +60,26 @@ export default function MatchesPage() {
     void load()
   }, [includeSimulated])
 
+  const importSelected = async () => {
+    const name = bundleName.trim() || FALLBACK_LIVE_BUNDLE
+    setImporting(true)
+    setImportMsg(null)
+    try {
+      const out = await api.importNamed(name, 'live')
+      const r = out.result
+      setImportMsg(
+        `已导入 ${out.name}：比赛 ${r.matches}，SP ${r.odds}，外部λ ${r.external_lambdas}，联赛半场先验 ${r.league_ht_priors}` +
+          (r.deduplicated ? `，去重 ${r.deduplicated}` : '') +
+          (r.conflicts ? `，冲突拒收 ${r.conflicts}` : ''),
+      )
+      await load()
+    } catch (e: any) {
+      setImportMsg(`导入失败：${String(e?.detail?.message || e?.detail || e.message || e)}`)
+    } finally {
+      setImporting(false)
+    }
+  }
+
   const filtered = useMemo(() => {
     return rows
       .filter((r) => !league || r.league_code === league)
@@ -79,7 +96,6 @@ export default function MatchesPage() {
       .filter((r) => !kickoffFrom || new Date(r.kickoff_at) >= new Date(kickoffFrom))
       .filter((r) => {
         if (upsetRisk === 'all') return true
-        // 列表层用热门短赔近似爆冷关注度（深度页才有模型爆冷概率）
         const vals = [r.odds_1x2?.H, r.odds_1x2?.A].filter((x): x is number => x != null)
         if (!vals.length) return false
         const fav = Math.min(...vals)
@@ -90,9 +106,48 @@ export default function MatchesPage() {
   }, [rows, league, completeness, oddsMax, kickoffFrom, upsetRisk])
 
   const leagues = Array.from(new Set(rows.map((r) => r.league_code).filter(Boolean))) as string[]
+  const selectOptions =
+    bundles.length > 0
+      ? bundles
+      : [{ name: FALLBACK_LIVE_BUNDLE, tier: 'live', path: '', has_matches: true }]
 
   return (
     <div>
+      <div className="import-strip" data-testid="import-strip">
+        <div className="import-strip-label">
+          <strong>导入赛日包</strong>
+          <span className="muted">live 空列表时从这里导入；默认 jc_261205（周六 16 场，截图已核验）</span>
+        </div>
+        <div className="import-strip-actions">
+          <select
+            value={bundleName}
+            onChange={(e) => setBundleName(e.target.value)}
+            title="data/imports/live 下的赛日包"
+            aria-label="选择赛日包"
+          >
+            {selectOptions.map((b) => (
+              <option key={b.name} value={b.name}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <button className="primary" onClick={() => void importSelected()} disabled={importing}>
+            {importing ? '导入中…' : '一键导入'}
+          </button>
+          {env === 'sandbox' && (
+            <button
+              onClick={async () => {
+                await api.bootstrapSandbox()
+                await load()
+              }}
+            >
+              加载 sandbox 夹具
+            </button>
+          )}
+        </div>
+      </div>
+      {importMsg && <div className="banner">{importMsg}</div>}
+
       <div className="panel">
         <h2>比赛首页</h2>
         <p className="muted">按开赛时间浏览场次与完整度。空列表表示当前环境无数据，不会填充假比赛。</p>
@@ -130,36 +185,16 @@ export default function MatchesPage() {
           <button onClick={() => void load()} disabled={loading}>
             刷新
           </button>
-          {bundles.length > 0 && (
-            <>
-              <select value={bundlePath} onChange={(e) => setBundlePath(e.target.value)} title="data/imports/live 下的赛日包">
-                {bundles.map((b) => (
-                  <option key={b.path} value={b.path}>
-                    赛日包 {b.name}
-                  </option>
-                ))}
-              </select>
-              <button className="primary" onClick={() => void importSelected()}>
-                导入赛日包
-              </button>
-            </>
-          )}
-          {env === 'sandbox' && (
-            <button
-              className="primary"
-              onClick={async () => {
-                await api.bootstrapSandbox()
-                await load()
-              }}
-            >
-              加载 sandbox 夹具
-            </button>
-          )}
         </div>
-        {importMsg && <div className="banner">{importMsg}</div>}
         {err && <div className="banner">{err}</div>}
         {!loading && filtered.length === 0 ? (
-          <div className="empty">当前环境无比赛数据。live 请点「导入赛日包」；sandbox 可加载演示夹具。</div>
+          <div className="empty">
+            <p>当前环境无比赛数据。</p>
+            <p className="muted">live：上方选 jc_261205 后点「一键导入」；sandbox：可加载演示夹具。</p>
+            <button className="primary" onClick={() => void importSelected()} disabled={importing}>
+              {importing ? '导入中…' : `导入 ${bundleName || FALLBACK_LIVE_BUNDLE}`}
+            </button>
+          </div>
         ) : (
           <table>
             <thead>

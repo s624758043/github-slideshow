@@ -39,6 +39,11 @@ class ImportRequest(BaseModel):
     sandbox: bool = False
 
 
+class NamedImportRequest(BaseModel):
+    name: str = Field(..., description="Folder under data/imports/{tier}/, e.g. jc_261205")
+    tier: str = Field("live", description="live or sandbox")
+
+
 class EmitConclusionRequest(BaseModel):
     match_id: int
     market_type: str = "jc_sp"
@@ -206,17 +211,61 @@ def create_app(
     def get_freezes(match_id: int, db: Session = Depends(get_db)) -> list[dict]:
         return list_freezes(db, match_id)
 
+    def _imports_root() -> Path:
+        return Path(__file__).resolve().parents[3] / "data" / "imports"
+
     @app.get("/api/import/bundles")
     def import_bundles() -> list[dict]:
-        root = Path(__file__).resolve().parents[3] / "data" / "imports"
+        root = _imports_root()
         out = []
         for tier in ("live", "sandbox"):
             base = root / tier
             if not base.is_dir():
                 continue
-            for d in sorted(p for p in base.iterdir() if p.is_dir()):
-                out.append({"name": d.name, "tier": tier, "path": str(d)})
+            for d in sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".")):
+                out.append(
+                    {
+                        "name": d.name,
+                        "tier": tier,
+                        "path": str(d),
+                        "has_matches": (d / "matches.csv").is_file(),
+                    }
+                )
         return out
+
+    @app.post("/api/import/named")
+    def import_named(body: NamedImportRequest, db: Session = Depends(get_db)) -> dict:
+        """Import by short name under data/imports/{tier}/{name} — preferred UI entry."""
+        if body.tier not in {"live", "sandbox"}:
+            raise HTTPException(status_code=400, detail="tier must be live or sandbox")
+        name = Path(body.name).name  # strip any path segments
+        if not name or name.startswith("."):
+            raise HTTPException(status_code=400, detail="invalid bundle name")
+        path = (_imports_root() / body.tier / name).resolve()
+        root = _imports_root().resolve()
+        if root not in path.parents and path != root:
+            raise HTTPException(status_code=400, detail="bundle outside imports root")
+        if not path.is_dir():
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "BUNDLE_NOT_FOUND", "message": f"找不到赛日包 {body.tier}/{name}"},
+            )
+        sandbox = body.tier == "sandbox" or is_sandbox_path(path)
+        force_tier = DataTier.SIMULATED if sandbox else forced_tier_for_path(path)
+        adapter = CsvExcelAdapter(path, force_tier=force_tier)
+        result = ImportService(db).import_bundle(
+            adapter, FetchWindow(), source_path=str(path)
+        )
+        return {
+            "adapter": adapter.name,
+            "sandbox": sandbox,
+            "force_tier": force_tier.value,
+            "name": name,
+            "tier": body.tier,
+            "path": str(path),
+            "result": result.__dict__,
+            "adapter_health": adapter.health().__dict__,
+        }
 
     @app.post("/api/staking/allocate")
     def staking_allocate(body: StakingRequest, db: Session = Depends(get_db)) -> dict:

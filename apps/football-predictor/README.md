@@ -23,9 +23,23 @@ uvicorn app.main:app --app-dir backend --port 8000
 
 浏览器打开 <http://127.0.0.1:8000>：
 
-1. 顶栏环境选 `live`，首页点 **导入赛日包**（默认 `jc_261205`，即 261205 期周六 16 场，已对截图核验）。
+1. 顶栏环境选 `live`。比赛首页**顶部绿色条**始终显示「导入赛日包」：下拉选 `jc_261205`，点 **一键导入**（成功后自动刷新列表）。这是 live 空列表时的主入口。
 2. 点某场的 **深度分析**：看各玩法概率 / SP / EV；需要的选项点 **加入过关**；开球前可点 **赛前冻结（主版本）**。
 3. 左栏 **串关方案** → 自选混合过关：截图里没有的 SP（比分、总进球、半全场）在表格里手填，勾选 2串1/3串1… 后点 **计算过关**。
+
+也可用 curl 导入（与前端同一路径）：
+
+```bash
+# 推荐：按短名导入 data/imports/live/jc_261205（前端「一键导入」走此接口）
+curl -sS -X POST http://127.0.0.1:8000/api/import/named \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"jc_261205","tier":"live"}'
+
+# 等价：按目录路径
+curl -sS -X POST http://127.0.0.1:8000/api/import/bundle \
+  -H 'Content-Type: application/json' \
+  -d '{"path":"data/imports/live/jc_261205"}'
+```
 
 数据库默认写在当前目录 `football_predictor_m1.db`（可用 `FP_DATABASE_URL` 改）。旧库会自动补新列，不丢数据。
 开发模式：另开终端 `cd frontend && npm run dev`，访问 <http://127.0.0.1:5173>（`/api` 代理到 8000）。

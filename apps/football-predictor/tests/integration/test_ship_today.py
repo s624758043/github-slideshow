@@ -39,6 +39,22 @@ def _match_id(client: TestClient, no: str) -> int:
     return next(r["id"] for r in rows if r["jc_match_no"] == no)
 
 
+def test_named_import_matches_path_import(client_and_factory):
+    client, _ = client_and_factory
+    bundles = client.get("/api/import/bundles").json()
+    assert any(b["name"] == "jc_261205" and b["tier"] == "live" for b in bundles)
+    named = client.post("/api/import/named", json={"name": "jc_261205", "tier": "live"})
+    assert named.status_code == 200, named.text
+    body = named.json()
+    assert body["name"] == "jc_261205"
+    assert body["tier"] == "live"
+    assert body["result"]["matches"] == 16
+    rows = client.get("/api/matches").json()
+    assert len(rows) == 16
+    missing = client.post("/api/import/named", json={"name": "does_not_exist", "tier": "live"})
+    assert missing.status_code == 404
+
+
 def test_live_bundle_all_plays(client_and_factory):
     client, _ = client_and_factory
     out = client.post("/api/import/bundle", json={"path": str(BUNDLE)}).json()

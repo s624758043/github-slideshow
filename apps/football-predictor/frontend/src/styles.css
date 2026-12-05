@@ -111,6 +111,39 @@ th { color: var(--muted); font-weight: 500; }
 .stat .value { font-size: 1.25rem; font-weight: 600; margin-top: 0.25rem; font-family: var(--mono); }
 .row-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+.import-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  border: 1px solid #2a8f74;
+  background: linear-gradient(120deg, rgba(31, 111, 91, 0.28), rgba(23, 32, 41, 0.92) 55%);
+}
+.import-strip-label {
+  display: grid;
+  gap: 0.2rem;
+  min-width: min(100%, 280px);
+}
+.import-strip-label strong {
+  font-size: 1.05rem;
+  letter-spacing: 0.01em;
+}
+.import-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.import-strip-actions select {
+  min-width: 11rem;
+  font-family: var(--mono);
+}
+.empty .primary { margin-top: 0.85rem; }
+
 .chip-missing { color: var(--danger); }
 .chip-ok { color: var(--ok); }
 .prob-bar {
