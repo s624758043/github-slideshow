@@ -6,6 +6,7 @@ import ParlaysPage from './pages/ParlaysPage'
 import StakingPage from './pages/StakingPage'
 import BacktestsPage from './pages/BacktestsPage'
 import DataQualityPage from './pages/DataQualityPage'
+import TodayReportPage from './pages/TodayReportPage'
 
 export default function App() {
   const { env, setEnv, modelVersion, riskPref, setRiskPref, bankroll, setBankroll, reserve, setReserve } =
@@ -20,6 +21,7 @@ export default function App() {
           <NavLink to="/" end>
             比赛首页
           </NavLink>
+          <NavLink to="/today-report">今日报告</NavLink>
           <NavLink to="/parlays">串关方案</NavLink>
           <NavLink to="/staking">资金分配</NavLink>
           <NavLink to="/backtests">历史回测</NavLink>
@@ -70,6 +72,7 @@ export default function App() {
         )}
         <Routes>
           <Route path="/" element={<MatchesPage />} />
+          <Route path="/today-report" element={<TodayReportPage />} />
           <Route path="/matches/:id" element={<MatchDetailPage />} />
           <Route path="/parlays" element={<ParlaysPage />} />
           <Route path="/staking" element={<StakingPage />} />

@@ -1,0 +1,132 @@
+{
+  "meta": {
+    "api": true,
+    "loaded": [
+      "/agent/repos/github-slideshow/apps/football-predictor/data/imports/live/jc_261205/source/sp_import/ocr_correct_score.json",
+      "/agent/repos/github-slideshow/apps/football-predictor/data/imports/live/jc_261205/source/sp_import/ocr_htft.json",
+      "/agent/repos/github-slideshow/apps/football-predictor/data/imports/live/jc_261205/source/sp_import/ocr_total_goals.json"
+    ],
+    "dry_run": true
+  },
+  "report": {
+    "imported": [
+      "周六003",
+      "周六004",
+      "周六006",
+      "周六007",
+      "周六008",
+      "周六009",
+      "周六010",
+      "周六011",
+      "周六017",
+      "周六018",
+      "周六019",
+      "周六020",
+      "周六021",
+      "周六022"
+    ],
+    "rejected_conflict": [],
+    "rejected_unknown": [
+      "周六005 切尔西vs利物浦 (correct_score)",
+      "周六012 利兹联vs伊普斯 (correct_score)",
+      "周六013 曼联vs埃弗顿 (correct_score)",
+      "周六014 伯恩茅斯vs赫尔城 (correct_score)",
+      "周六015 维拉vs水晶宫 (correct_score)",
+      "周六016 奥勒松vs博德闪耀 (correct_score)",
+      "周六023 布伦特vs曼城 (correct_score)",
+      "周六005 切尔西vs利物浦 (htft)",
+      "周六012 利兹联vs伊普斯维奇 (htft)",
+      "周六013 曼联vs考文垂 (htft)",
+      "周六014 伯恩茅斯vs赫尔城 (htft)",
+      "周六015 维拉vs水晶宫 (htft)",
+      "周六016 奥斯陆vs博德闪耀 (htft)",
+      "周六023 布伦特福德vs曼城 (htft)",
+      "周六005 切尔西vs利物浦 (total_goals)",
+      "周六012 利兹联vs伊普斯 (total_goals)",
+      "周六013 曼联vs考文垂 (total_goals)",
+      "周六014 伯恩茅斯vs赫尔城 (total_goals)",
+      "周六015 维拉vs水晶宫 (total_goals)",
+      "周六016 奥斯陆vs博德闪耀 (total_goals)",
+      "周六023 布伦特vs曼城 (total_goals)"
+    ],
+    "rejected_bad_key": [],
+    "missing_in_shots": [
+      "周六001",
+      "周六002"
+    ],
+    "extras_not_in_bundle": [
+      "周六005 切尔西vs利物浦 (correct_score)",
+      "周六005 切尔西vs利物浦 (htft)",
+      "周六005 切尔西vs利物浦 (total_goals)",
+      "周六012 利兹联vs伊普斯 (correct_score)",
+      "周六012 利兹联vs伊普斯 (total_goals)",
+      "周六012 利兹联vs伊普斯维奇 (htft)",
+      "周六013 曼联vs埃弗顿 (correct_score)",
+      "周六013 曼联vs考文垂 (htft)",
+      "周六013 曼联vs考文垂 (total_goals)",
+      "周六014 伯恩茅斯vs赫尔城 (correct_score)",
+      "周六014 伯恩茅斯vs赫尔城 (htft)",
+      "周六014 伯恩茅斯vs赫尔城 (total_goals)",
+      "周六015 维拉vs水晶宫 (correct_score)",
+      "周六015 维拉vs水晶宫 (htft)",
+      "周六015 维拉vs水晶宫 (total_goals)",
+      "周六016 奥勒松vs博德闪耀 (correct_score)",
+      "周六016 奥斯陆vs博德闪耀 (htft)",
+      "周六016 奥斯陆vs博德闪耀 (total_goals)",
+      "周六023 布伦特vs曼城 (correct_score)",
+      "周六023 布伦特vs曼城 (total_goals)",
+      "周六023 布伦特福德vs曼城 (htft)"
+    ],
+    "by_play": {
+      "correct_score": [
+        "周六003",
+        "周六004",
+        "周六006",
+        "周六007",
+        "周六008",
+        "周六009",
+        "周六010",
+        "周六011",
+        "周六017",
+        "周六018",
+        "周六019",
+        "周六020",
+        "周六021",
+        "周六022"
+      ],
+      "htft": [
+        "周六003",
+        "周六004",
+        "周六006",
+        "周六007",
+        "周六008",
+        "周六009",
+        "周六010",
+        "周六011",
+        "周六017",
+        "周六018",
+        "周六019",
+        "周六020",
+        "周六021",
+        "周六022"
+      ],
+      "total_goals": [
+        "周六003",
+        "周六004",
+        "周六006",
+        "周六007",
+        "周六008",
+        "周六009",
+        "周六010",
+        "周六011",
+        "周六017",
+        "周六018",
+        "周六019",
+        "周六020",
+        "周六021",
+        "周六022"
+      ]
+    },
+    "odds_rows_added": 672
+  }
+}

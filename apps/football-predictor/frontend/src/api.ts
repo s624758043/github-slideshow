@@ -32,11 +32,40 @@ export type MatchRow = {
   source_name?: string
   collected_at?: string
   odds_1x2: Record<string, number>
+  fixture_ref?: string
+  fixture_verify_status?: string
   completeness_passed: boolean
   completeness_items: { key: string; ok: boolean; detail: string }[]
+  research_only?: boolean
+  has_external_lambda?: boolean
+}
+
+export type ParlayLeg = {
+  match_id: number
+  play_type: string
+  selection_key: string
+  odds_decimal?: number | null
+  label?: string
 }
 
 export const api = {
+  markets: (id: number, sandbox: boolean) => req<any>(`/api/markets/${id}?sandbox=${sandbox}`),
+  mixedParlay: (body: { legs: ParlayLeg[]; sizes: number[]; stake_per_ticket: number; multiplier: number }) =>
+    req<any>('/api/parlays/mixed', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...body,
+        legs: body.legs.map(({ label: _label, ...l }) => ({ ...l, odds_decimal: l.odds_decimal || null })),
+      }),
+    }),
+  freeze: (id: number, role: 'primary' | 'control', note?: string) =>
+    req<any>(`/api/freeze/${id}`, { method: 'POST', body: JSON.stringify({ role, note }) }),
+  bundles: () =>
+    req<{ name: string; tier: string; path: string; has_matches?: boolean }[]>('/api/import/bundles'),
+  importBundle: (path: string) =>
+    req<any>('/api/import/bundle', { method: 'POST', body: JSON.stringify({ path }) }),
+  importNamed: (name: string, tier: 'live' | 'sandbox' = 'live') =>
+    req<any>('/api/import/named', { method: 'POST', body: JSON.stringify({ name, tier }) }),
   health: () => req<{ status: string; milestone: string }>('/api/health'),
   matches: (includeSimulated: boolean) =>
     req<MatchRow[]>(`/api/matches?include_simulated=${includeSimulated}`),
@@ -51,7 +80,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ market_type: marketType, sandbox, play_type: '1x2' }),
     }),
-  parlays: (matchIds: number[], riskMinEv: number) =>
+  parlays: (matchIds: number[], riskMinEv: number, researchMode = false) =>
     req<any>('/api/parlays/generate', {
       method: 'POST',
       body: JSON.stringify({
@@ -59,7 +88,29 @@ export const api = {
         market_type: 'jc_sp',
         parlay_types: ['2x1', '3x1', '6x1'],
         min_ev: riskMinEv,
+        research_mode: researchMode,
       }),
+    }),
+  todayPlans: (body?: {
+    match_ids?: number[]
+    include_kicked_off?: boolean
+    research_min_ev?: number
+  }) =>
+    req<{
+      code: string
+      message: string
+      research_only: boolean
+      generated_at: string
+      kickoff_policy: string
+      matches: any[]
+      single_modes: any[]
+      research_parlays: any
+      max_prob_combos: any
+      notes: string[]
+      missing_sp_summary: string[]
+    }>('/api/plans/today', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
     }),
   staking: (body: Record<string, unknown>) =>
     req<any>('/api/staking/allocate', { method: 'POST', body: JSON.stringify(body) }),

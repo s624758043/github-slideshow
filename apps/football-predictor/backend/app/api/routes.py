@@ -16,11 +16,14 @@ from app.adapters.dtos import DataTier, FetchWindow
 from app.application.backtest import RunBacktest
 from app.application.completeness import AssessCompleteness
 from app.application.evaluate_value import EvaluateValue
+from app.application.evaluate_value import PLAY_TYPES
 from app.application.export_report import build_analysis_workbook
+from app.application.freeze import FreezeError, freeze_prediction, list_freezes
+from app.application.mixed_parlay import LegInput, MixedParlayService
 from app.application.import_service import ImportService
 from app.application.match_views import list_matches_enriched, match_detail
 from app.application.parlay_service import ParlayService
-from app.application.predict import PredictMatch
+from app.application.predict import DEFAULT_MODEL_VERSION, PredictMatch
 from app.application.quality import DataQualityService
 from app.application.staking_service import StakingService
 from app.application.value_gate import try_emit_analysis_conclusion
@@ -34,6 +37,24 @@ from sqlalchemy import select
 class ImportRequest(BaseModel):
     path: str = Field(..., description="Directory containing CSV/XLSX files")
     sandbox: bool = False
+
+
+class NamedImportRequest(BaseModel):
+    name: str = Field(..., description="Folder under data/imports/{tier}/, e.g. jc_261205")
+    tier: str = Field("live", description="live or sandbox")
+
+
+class SpPackImportRequest(BaseModel):
+    bundle_name: str = Field("jc_261205", description="Verified live bundle folder name")
+    tier: str = Field("live", description="live or sandbox")
+    ocr_dir: Optional[str] = Field(
+        None,
+        description="Optional absolute/relative dir of ocr_*.json; default <bundle>/source/sp_import",
+    )
+    dry_run: bool = False
+    then_import_bundle: bool = Field(
+        True, description="After merging odds CSV, run CSV import into DB"
+    )
 
 
 class EmitConclusionRequest(BaseModel):
@@ -62,6 +83,40 @@ class ParlayRequest(BaseModel):
     market_type: str = "jc_sp"
     parlay_types: list[str] = Field(default_factory=lambda: ["2x1", "3x1", "6x1"])
     min_ev: float = 0.0
+    research_mode: bool = Field(
+        False,
+        description="True: allow RESEARCH_ONLY matches; only 1x2/handicap with existing SP; no formal persist",
+    )
+
+
+class TodayPlansRequest(BaseModel):
+    match_ids: Optional[list[int]] = Field(
+        None, description="Defaults to all JC matches in DB"
+    )
+    include_kicked_off: bool = False
+    parlay_types: list[str] = Field(default_factory=lambda: ["2x1", "3x1", "6x1"])
+    research_min_ev: float = Field(
+        -1.0, description="EV floor for research SP parlays (not formal)"
+    )
+
+
+class MixedLeg(BaseModel):
+    match_id: int
+    play_type: str
+    selection_key: str
+    odds_decimal: Optional[float] = None
+
+
+class MixedParlayRequest(BaseModel):
+    legs: list[MixedLeg]
+    sizes: list[int] = Field(default_factory=lambda: [2])
+    stake_per_ticket: float = 2.0
+    multiplier: int = 1
+
+
+class FreezeRequest(BaseModel):
+    role: str = "primary"
+    note: Optional[str] = None
 
 
 class StakingRequest(BaseModel):
@@ -139,7 +194,175 @@ def create_app(
             market_type=body.market_type,
             parlay_types=tuple(body.parlay_types),  # type: ignore[arg-type]
             min_ev=body.min_ev,
+            research_mode=body.research_mode,
         ).as_dict()
+
+    @app.post("/api/plans/today")
+    def plans_today(body: TodayPlansRequest | None = None, db: Session = Depends(get_db)) -> dict:
+        """一键今日研究方案：单场众数 + research EV 串 + 最大概率组合（含缺 SP 标记）。"""
+        from app.application.today_plans import TodayPlansService
+
+        body = body or TodayPlansRequest()
+        return TodayPlansService(db).generate(
+            match_ids=body.match_ids,
+            include_kicked_off=body.include_kicked_off,
+            parlay_types=tuple(body.parlay_types),
+            research_min_ev=body.research_min_ev,
+        ).as_dict()
+
+    @app.post("/api/parlays/mixed")
+    def parlays_mixed(body: MixedParlayRequest, db: Session = Depends(get_db)) -> dict:
+        try:
+            return MixedParlayService(db).build(
+                [LegInput(**leg.model_dump()) for leg in body.legs],
+                sizes=body.sizes,
+                stake_per_ticket=body.stake_per_ticket,
+                multiplier=body.multiplier,
+            ).as_dict()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"code": "BAD_REQUEST", "message": str(exc)}) from exc
+
+    @app.get("/api/markets/{match_id}")
+    def all_markets(match_id: int, sandbox: bool = Query(False), db: Session = Depends(get_db)) -> dict:
+        match = db.get(m.Match, match_id)
+        if match is None:
+            raise HTTPException(status_code=404, detail="match not found")
+        sandbox = sandbox or match.data_tier == DataTier.SIMULATED.value
+        pred = PredictMatch(db).predict(match_id, sandbox=sandbox).as_dict()
+        plays = {
+            pt: EvaluateValue(db)
+            .evaluate(match_id, market_type="jc_sp", play_type=pt, sandbox=sandbox, persist=False)
+            .as_dict()
+            for pt in PLAY_TYPES
+        }
+        return {"prediction": pred, "plays": plays, "freezes": list_freezes(db, match_id)}
+
+    @app.post("/api/freeze/{match_id}")
+    def freeze(match_id: int, body: FreezeRequest | None = None, db: Session = Depends(get_db)) -> dict:
+        body = body or FreezeRequest()
+        try:
+            return freeze_prediction(db, match_id, role=body.role, note=body.note)
+        except FreezeError as exc:
+            status = 404 if exc.code == "NOT_FOUND" else 409
+            raise HTTPException(
+                status_code=status,
+                detail={"code": exc.code, "message": str(exc), "existing": exc.existing},
+            ) from exc
+
+    @app.get("/api/freeze/{match_id}")
+    def get_freezes(match_id: int, db: Session = Depends(get_db)) -> list[dict]:
+        return list_freezes(db, match_id)
+
+    def _imports_root() -> Path:
+        return Path(__file__).resolve().parents[3] / "data" / "imports"
+
+    @app.get("/api/import/bundles")
+    def import_bundles() -> list[dict]:
+        root = _imports_root()
+        out = []
+        for tier in ("live", "sandbox"):
+            base = root / tier
+            if not base.is_dir():
+                continue
+            for d in sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".")):
+                out.append(
+                    {
+                        "name": d.name,
+                        "tier": tier,
+                        "path": str(d),
+                        "has_matches": (d / "matches.csv").is_file(),
+                    }
+                )
+        return out
+
+    @app.post("/api/import/named")
+    def import_named(body: NamedImportRequest, db: Session = Depends(get_db)) -> dict:
+        """Import by short name under data/imports/{tier}/{name} — preferred UI entry."""
+        if body.tier not in {"live", "sandbox"}:
+            raise HTTPException(status_code=400, detail="tier must be live or sandbox")
+        name = Path(body.name).name  # strip any path segments
+        if not name or name.startswith("."):
+            raise HTTPException(status_code=400, detail="invalid bundle name")
+        path = (_imports_root() / body.tier / name).resolve()
+        root = _imports_root().resolve()
+        if root not in path.parents and path != root:
+            raise HTTPException(status_code=400, detail="bundle outside imports root")
+        if not path.is_dir():
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "BUNDLE_NOT_FOUND", "message": f"找不到赛日包 {body.tier}/{name}"},
+            )
+        sandbox = body.tier == "sandbox" or is_sandbox_path(path)
+        force_tier = DataTier.SIMULATED if sandbox else forced_tier_for_path(path)
+        adapter = CsvExcelAdapter(path, force_tier=force_tier)
+        result = ImportService(db).import_bundle(
+            adapter, FetchWindow(), source_path=str(path)
+        )
+        return {
+            "adapter": adapter.name,
+            "sandbox": sandbox,
+            "force_tier": force_tier.value,
+            "name": name,
+            "tier": body.tier,
+            "path": str(path),
+            "result": result.__dict__,
+            "adapter_health": adapter.health().__dict__,
+        }
+
+    @app.post("/api/import/sp-pack")
+    def import_sp_pack(body: SpPackImportRequest, db: Session = Depends(get_db)) -> dict:
+        """Merge OCR SP JSON into a verified bundle (team check; conflicts rejected)."""
+        import json
+
+        from app.application.sp_pack_import import (
+            legs_from_ocr_doc,
+            merge_sp_pack,
+            write_report_files,
+        )
+
+        if body.tier not in {"live", "sandbox"}:
+            raise HTTPException(status_code=400, detail="tier must be live or sandbox")
+        name = Path(body.bundle_name).name
+        bundle = (_imports_root() / body.tier / name).resolve()
+        root = _imports_root().resolve()
+        if root not in bundle.parents and bundle != root:
+            raise HTTPException(status_code=400, detail="bundle outside imports root")
+        if not bundle.is_dir():
+            raise HTTPException(status_code=404, detail=f"bundle not found: {body.tier}/{name}")
+
+        ocr_dir = Path(body.ocr_dir) if body.ocr_dir else (bundle / "source" / "sp_import")
+        if not ocr_dir.is_dir():
+            raise HTTPException(status_code=404, detail=f"ocr dir not found: {ocr_dir}")
+        legs = []
+        loaded = []
+        for p in sorted(ocr_dir.glob("ocr_*.json")):
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            play = doc.get("play_type") or p.stem.replace("ocr_", "")
+            legs.extend(legs_from_ocr_doc(doc, play_type=play, source_file=p.name))
+            loaded.append(str(p))
+        if not legs:
+            raise HTTPException(status_code=400, detail="no OCR SP legs found")
+
+        report = merge_sp_pack(bundle=bundle, legs=legs, dry_run=body.dry_run)
+        report_path = write_report_files(
+            bundle, report, {"api": True, "loaded": loaded, "dry_run": body.dry_run}
+        )
+        out: dict = {
+            "bundle": str(bundle),
+            "loaded": loaded,
+            "report": report.as_dict(),
+            "report_path": str(report_path),
+            "dry_run": body.dry_run,
+        }
+        if body.then_import_bundle and not body.dry_run:
+            sandbox = body.tier == "sandbox" or is_sandbox_path(bundle)
+            force_tier = DataTier.SIMULATED if sandbox else forced_tier_for_path(bundle)
+            adapter = CsvExcelAdapter(bundle, force_tier=force_tier)
+            result = ImportService(db).import_bundle(
+                adapter, FetchWindow(), source_path=str(bundle)
+            )
+            out["import_result"] = result.__dict__
+        return out
 
     @app.post("/api/staking/allocate")
     def staking_allocate(body: StakingRequest, db: Session = Depends(get_db)) -> dict:
@@ -160,7 +383,7 @@ def create_app(
     @app.post("/api/backtests")
     def run_backtest(body: BacktestRequest, db: Session = Depends(get_db)) -> dict:
         runner = RunBacktest(
-            db, model_version=body.model_version or "poisson-dc-0.2.0"
+            db, model_version=body.model_version or DEFAULT_MODEL_VERSION
         )
         try:
             out = runner.run(
@@ -224,8 +447,9 @@ def create_app(
     def list_matches(
         db: Session = Depends(get_db),
         include_simulated: bool = Query(False),
+        jc_only: bool = Query(True),
     ) -> list[dict]:
-        return list_matches_enriched(db, include_simulated=include_simulated)
+        return list_matches_enriched(db, include_simulated=include_simulated, jc_only=jc_only)
 
     @app.get("/api/matches/{match_id}")
     def get_match(match_id: int, db: Session = Depends(get_db)) -> dict:
@@ -242,7 +466,9 @@ def create_app(
     @app.post("/api/bootstrap/sandbox")
     def bootstrap_sandbox(db: Session = Depends(get_db)) -> dict:
         """Load packaged simulated fixtures for UI demo (never official)."""
-        root = Path(__file__).resolve().parents[3] / "data" / "fixtures" / "tests" / "complete"
+        app_root = Path(__file__).resolve().parents[3]
+        root = app_root / "data" / "fixtures" / "tests" / "complete"
+        demo = app_root / "data" / "imports" / "sandbox" / "demo_matchday"
         if not root.is_dir():
             raise HTTPException(status_code=500, detail=f"fixture missing: {root}")
         # Drop prior simulated child rows so repeated UI bootstrap stays idempotent.
@@ -255,6 +481,12 @@ def create_app(
         result = ImportService(db).import_bundle(
             adapter, FetchWindow(), source_path=str(root)
         )
+        if demo.is_dir():
+            ImportService(db).import_bundle(
+                CsvExcelAdapter(demo, force_tier=DataTier.SIMULATED),
+                FetchWindow(),
+                source_path=str(demo),
+            )
         return {
             "sandbox": True,
             "force_tier": DataTier.SIMULATED.value,

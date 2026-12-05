@@ -39,9 +39,11 @@ class RunBacktest:
         session: Session,
         *,
         model_version: str = DEFAULT_MODEL_VERSION,
+        params: Optional[dict[str, Any]] = None,
     ) -> None:
         self.session = session
         self.model_version = model_version
+        self.params = params
 
     def run(
         self,
@@ -84,16 +86,22 @@ class RunBacktest:
             )
 
         observations: list[BacktestObservation] = []
+        skipped_no_probability = 0
         row_payloads: list[tuple[int, str, dict, dict]] = []
 
         for match, result in pairs:
             # Predict using only history before kickoff (PredictMatch uses kickoff as cutoff)
-            out = PredictMatch(self.session, model_version=self.model_version).predict(
+            out = PredictMatch(
+                self.session, model_version=self.model_version, params=self.params
+            ).predict(
                 match.id,
                 sandbox=match.data_tier == DataTier.SIMULATED.value,
             )
             if out.feature_cutoff > match.kickoff_at:
                 raise ValueError("FUTURE_LEAK: feature_cutoff after kickoff")
+            if out.probability_status != "OK":
+                skipped_no_probability += 1
+                continue
             # Verify no training result used this match itself
             # (PredictMatch samples kickoff_at < cutoff; cutoff == kickoff)
 
@@ -142,6 +150,7 @@ class RunBacktest:
             )
 
         metrics = aggregate_metrics(observations)
+        metrics["skipped_no_probability"] = skipped_no_probability
         note = (
             "contains_simulated"
             if DataTier.SIMULATED.value in tiers

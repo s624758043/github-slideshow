@@ -35,3 +35,21 @@ def init_db(engine: Engine) -> None:
     from app.infrastructure import models  # noqa: F401
 
     Base.metadata.create_all(engine)
+    _add_missing_columns(engine)
+
+
+_ADDED_COLUMNS = {
+    "matches": {"fixture_ref": "VARCHAR", "fixture_verify_status": "VARCHAR"},
+}
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    """Older local SQLite files predate some columns; add them in place (no data loss)."""
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        for table, cols in _ADDED_COLUMNS.items():
+            have = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            for name, ddl in cols.items():
+                if name not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")

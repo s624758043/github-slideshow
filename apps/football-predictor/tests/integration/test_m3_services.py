@@ -78,7 +78,9 @@ def test_backtest_rolling_no_fabricate(session, fixtures_complete):
         FetchWindow(),
         source_path=str(fixtures_complete),
     )
-    out = RunBacktest(session).run(persist=True)
+    strict = RunBacktest(session).run(persist=False)
+    assert strict.metrics["skipped_no_probability"] >= 1
+    out = RunBacktest(session, params={"min_venue_samples": 0}).run(persist=True)
     assert out.n_rows >= 3
     assert out.metrics["overall"]["n"] == out.n_rows
     assert "disclaimer" in out.metrics

@@ -68,6 +68,10 @@ class MatchRef:
     handicap_line: Optional[float]
     provenance: Provenance
     season_name: Optional[str] = None
+    fixture_ref: Optional[str] = None
+    fixture_verify_status: Optional[str] = None
+    home_team_name: Optional[str] = None
+    away_team_name: Optional[str] = None
 
 
 @dataclass(frozen=True)

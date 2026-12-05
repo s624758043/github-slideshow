@@ -39,9 +39,11 @@ def jc_sp_odds_map(session: Session, match_id: int) -> dict[str, float]:
 
 
 def list_matches_enriched(
-    session: Session, *, include_simulated: bool = False
+    session: Session, *, include_simulated: bool = False, jc_only: bool = True
 ) -> list[dict[str, Any]]:
     q = select(m.Match).order_by(m.Match.kickoff_at)
+    if jc_only:
+        q = q.where(m.Match.jc_match_no.is_not(None), m.Match.jc_match_no != "")
     if not include_simulated:
         q = q.where(m.Match.data_tier != "simulated")
     out: list[dict[str, Any]] = []
@@ -49,6 +51,14 @@ def list_matches_enriched(
     for row in session.scalars(q).all():
         comp = assessor.assess(row.id)
         odds = jc_sp_odds_map(session, row.id)
+        has_ext = (
+            session.scalar(
+                select(m.ExternalLambda.id).where(m.ExternalLambda.match_id == row.id).limit(1)
+            )
+            is not None
+        )
+        # Mirror PredictMatch research gate for list badges (incomplete / simulated / external λ).
+        research_only = (not comp.passed) or row.data_tier == "simulated" or has_ext
         out.append(
             {
                 "id": row.id,
@@ -66,8 +76,12 @@ def list_matches_enriched(
                 "source_name": row.source_name,
                 "collected_at": row.collected_at,
                 "odds_1x2": odds,
+                "fixture_ref": row.fixture_ref,
+                "fixture_verify_status": row.fixture_verify_status,
                 "completeness_passed": comp.passed,
                 "completeness_items": [i.__dict__ for i in comp.items],
+                "research_only": research_only,
+                "has_external_lambda": has_ext,
             }
         )
     return out
@@ -106,6 +120,8 @@ def match_detail(session: Session, match_id: int) -> Optional[dict[str, Any]]:
             "source_name": row.source_name,
             "source_url": row.source_url,
             "collected_at": row.collected_at,
+            "fixture_ref": row.fixture_ref,
+            "fixture_verify_status": row.fixture_verify_status,
         },
         "completeness": comp.as_dict(),
         "injuries": [
