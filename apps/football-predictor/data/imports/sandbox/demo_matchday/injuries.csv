@@ -1,0 +1,7 @@
+team_key,player_name,status,confirm_state,external_match_key,none_confirmed,source_name,source_url,collected_at,data_tier,data_status
+北风,NO_INJURY,none,confirmed,,true,simulated:generator,file://scripts/generate_demo_fixtures.py,2025-11-29T07:00:00Z,simulated,ok
+南岸,NO_INJURY,none,confirmed,,true,simulated:generator,file://scripts/generate_demo_fixtures.py,2025-11-29T07:00:00Z,simulated,ok
+东城,NO_INJURY,none,confirmed,,true,simulated:generator,file://scripts/generate_demo_fixtures.py,2025-11-29T07:00:00Z,simulated,ok
+西港,NO_INJURY,none,confirmed,,true,simulated:generator,file://scripts/generate_demo_fixtures.py,2025-11-29T07:00:00Z,simulated,ok
+中山,NO_INJURY,none,confirmed,,true,simulated:generator,file://scripts/generate_demo_fixtures.py,2025-11-29T07:00:00Z,simulated,ok
+云海,NO_INJURY,none,confirmed,,true,simulated:generator,file://scripts/generate_demo_fixtures.py,2025-11-29T07:00:00Z,simulated,ok
