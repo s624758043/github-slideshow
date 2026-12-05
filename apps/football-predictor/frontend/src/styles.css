@@ -116,6 +116,11 @@ th { color: var(--muted); font-weight: 500; }
 .badge.warn { color: var(--warn); border-color: #6b5320; }
 .badge.danger { color: var(--danger); border-color: #7a3333; }
 .badge.sandbox { color: #9ec5ff; border-color: #35507a; }
+.badge.warn {
+  background: #3a2a12;
+  color: #e6c07b;
+  border: 1px solid #8a6a28;
+}
 .badge.research {
   color: #f0d48a;
   border-color: #c4a035;

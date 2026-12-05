@@ -89,6 +89,17 @@ class ParlayRequest(BaseModel):
     )
 
 
+class TodayPlansRequest(BaseModel):
+    match_ids: Optional[list[int]] = Field(
+        None, description="Defaults to all JC matches in DB"
+    )
+    include_kicked_off: bool = False
+    parlay_types: list[str] = Field(default_factory=lambda: ["2x1", "3x1", "6x1"])
+    research_min_ev: float = Field(
+        -1.0, description="EV floor for research SP parlays (not formal)"
+    )
+
+
 class MixedLeg(BaseModel):
     match_id: int
     play_type: str
@@ -184,6 +195,19 @@ def create_app(
             parlay_types=tuple(body.parlay_types),  # type: ignore[arg-type]
             min_ev=body.min_ev,
             research_mode=body.research_mode,
+        ).as_dict()
+
+    @app.post("/api/plans/today")
+    def plans_today(body: TodayPlansRequest | None = None, db: Session = Depends(get_db)) -> dict:
+        """一键今日研究方案：单场众数 + research EV 串 + 最大概率组合（含缺 SP 标记）。"""
+        from app.application.today_plans import TodayPlansService
+
+        body = body or TodayPlansRequest()
+        return TodayPlansService(db).generate(
+            match_ids=body.match_ids,
+            include_kicked_off=body.include_kicked_off,
+            parlay_types=tuple(body.parlay_types),
+            research_min_ev=body.research_min_ev,
         ).as_dict()
 
     @app.post("/api/parlays/mixed")

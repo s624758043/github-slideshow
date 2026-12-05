@@ -140,7 +140,7 @@ export default function MatchesPage() {
             {importing ? '导入中…' : '一键导入'}
           </button>
           <Link className="text-link" to="/today-report">
-            今日报告
+            今日报告 · 一键方案
           </Link>
           {env === 'sandbox' && (
             <button
@@ -155,6 +155,24 @@ export default function MatchesPage() {
         </div>
       </div>
       {importMsg && <div className="banner">{importMsg}</div>}
+
+      {rows.length > 0 && (
+        <div className="import-strip" data-testid="today-plans-strip">
+          <div className="import-strip-label">
+            <div className="import-kicker">第二步 · 研究用</div>
+            <strong>一键生成今日方案</strong>
+            <span className="muted">
+              单场众数 + 最大概率组合（比分/总球/半全场/混合）+ 研究 EV 串 ·{' '}
+              <span className="badge research">RESEARCH_ONLY</span>
+            </span>
+          </div>
+          <div className="import-strip-actions">
+            <Link className="primary research-cta" to="/today-report">
+              打开并生成方案
+            </Link>
+          </div>
+        </div>
+      )}
 
       <div className="panel">
         <div className="panel-head">

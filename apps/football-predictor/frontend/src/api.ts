@@ -91,6 +91,27 @@ export const api = {
         research_mode: researchMode,
       }),
     }),
+  todayPlans: (body?: {
+    match_ids?: number[]
+    include_kicked_off?: boolean
+    research_min_ev?: number
+  }) =>
+    req<{
+      code: string
+      message: string
+      research_only: boolean
+      generated_at: string
+      kickoff_policy: string
+      matches: any[]
+      single_modes: any[]
+      research_parlays: any
+      max_prob_combos: any
+      notes: string[]
+      missing_sp_summary: string[]
+    }>('/api/plans/today', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
   staking: (body: Record<string, unknown>) =>
     req<any>('/api/staking/allocate', { method: 'POST', body: JSON.stringify(body) }),
   backtest: () =>
