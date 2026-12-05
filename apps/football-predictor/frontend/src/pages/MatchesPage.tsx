@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, type MatchRow } from '../api'
 import { useApp } from '../state'
 import { bj } from '../format'
@@ -10,6 +10,7 @@ type BundleOpt = { name: string; tier: string; path: string; has_matches?: boole
 
 export default function MatchesPage() {
   const { includeSimulated, env } = useApp()
+  const navigate = useNavigate()
   const [rows, setRows] = useState<MatchRow[]>([])
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -110,13 +111,17 @@ export default function MatchesPage() {
     bundles.length > 0
       ? bundles
       : [{ name: FALLBACK_LIVE_BUNDLE, tier: 'live', path: '', has_matches: true }]
+  const researchCount = filtered.filter((r) => r.research_only).length
 
   return (
     <div>
-      <div className="import-strip" data-testid="import-strip">
+      <div className="import-strip import-strip-lg" data-testid="import-strip">
         <div className="import-strip-label">
+          <div className="import-kicker">第一步 · 必做</div>
           <strong>导入赛日包</strong>
-          <span className="muted">live 空列表时从这里导入；默认 jc_261205（周六 16 场，截图已核验）</span>
+          <span className="muted">
+            live 空列表时先导入 <span className="mono">jc_261205</span>（周六 16 场，截图已核验）。导入成功后列表自动刷新。
+          </span>
         </div>
         <div className="import-strip-actions">
           <select
@@ -131,9 +136,12 @@ export default function MatchesPage() {
               </option>
             ))}
           </select>
-          <button className="primary" onClick={() => void importSelected()} disabled={importing}>
+          <button className="primary import-cta" onClick={() => void importSelected()} disabled={importing}>
             {importing ? '导入中…' : '一键导入'}
           </button>
+          <Link className="text-link" to="/today-report">
+            今日报告
+          </Link>
           {env === 'sandbox' && (
             <button
               onClick={async () => {
@@ -149,8 +157,21 @@ export default function MatchesPage() {
       {importMsg && <div className="banner">{importMsg}</div>}
 
       <div className="panel">
-        <h2>比赛首页</h2>
-        <p className="muted">按开赛时间浏览场次与完整度。空列表表示当前环境无数据，不会填充假比赛。</p>
+        <div className="panel-head">
+          <h2>比赛首页</h2>
+          {filtered.length > 0 && (
+            <span className="muted" style={{ fontSize: 13 }}>
+              {filtered.length} 场
+              {researchCount > 0 && (
+                <>
+                  {' · '}
+                  <span className="badge research">研究用 {researchCount}</span>
+                </>
+              )}
+            </span>
+          )}
+        </div>
+        <p className="muted">点整行进入深度分析。空列表不会填充假比赛。</p>
         <div className="filters">
           <select value={league} onChange={(e) => setLeague(e.target.value)}>
             <option value="">全部联赛</option>
@@ -188,72 +209,86 @@ export default function MatchesPage() {
         </div>
         {err && <div className="banner">{err}</div>}
         {!loading && filtered.length === 0 ? (
-          <div className="empty">
-            <p>当前环境无比赛数据。</p>
-            <p className="muted">live：上方选 jc_261205 后点「一键导入」；sandbox：可加载演示夹具。</p>
-            <button className="primary" onClick={() => void importSelected()} disabled={importing}>
+          <div className="empty empty-cta">
+            <p className="empty-title">还没有比赛数据</p>
+            <p>
+              请先在上方导入赛日包 <strong className="mono">jc_261205</strong>，再查看列表与研究用串关。
+            </p>
+            <p className="muted">不会自动填充演示场次；sandbox 可用「加载 sandbox 夹具」。</p>
+            <button className="primary import-cta" onClick={() => void importSelected()} disabled={importing}>
               {importing ? '导入中…' : `导入 ${bundleName || FALLBACK_LIVE_BUNDLE}`}
             </button>
           </div>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>编号</th>
-                <th>联赛</th>
-                <th>开球（北京时间）</th>
-                <th>对阵</th>
-                <th>胜平负赔率</th>
-                <th>赛程核验</th>
-                <th>完整度</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((r) => (
-                <tr key={r.id} style={{ opacity: r.data_tier === 'simulated' ? 0.85 : 1 }}>
-                  <td className="mono">
-                    <button
-                      onClick={() => navigator.clipboard?.writeText(r.jc_match_no || '')}
-                      title="复制编号"
-                    >
-                      {r.jc_match_no || '—'}
-                    </button>
-                  </td>
-                  <td>{r.league_code || '—'}</td>
-                  <td className="mono">{bj(r.kickoff_at)}</td>
-                  <td>
-                    {r.home_team} vs {r.away_team}
-                    {r.data_tier === 'simulated' && <span className="badge sandbox">simulated</span>}
-                  </td>
-                  <td className="mono">
-                    {r.odds_1x2?.H ?? '—'} / {r.odds_1x2?.D ?? '—'} / {r.odds_1x2?.A ?? '—'}
-                  </td>
-                  <td>
-                    <span
-                      className={`badge ${r.fixture_verify_status?.startsWith('VERIFIED') ? 'ok' : 'danger'}`}
-                      title={r.fixture_ref || ''}
-                    >
-                      {r.fixture_verify_status?.startsWith('VERIFIED') ? '已核验' : '未核验'}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`badge ${r.completeness_passed ? 'ok' : 'danger'}`}>
-                      {r.completeness_passed ? '齐全' : '不完整'}
-                    </span>
-                  </td>
-                  <td>
-                    <Link to={`/matches/${r.id}`}>深度分析</Link>
-                    {!r.completeness_passed && (
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        数据不完整，不输出下注价值判断
-                      </div>
-                    )}
-                  </td>
+          <div className="table-scroll">
+            <table className="match-table">
+              <thead>
+                <tr>
+                  <th>编号</th>
+                  <th>联赛</th>
+                  <th>开球（北京时间）</th>
+                  <th>对阵</th>
+                  <th>胜平负赔率</th>
+                  <th>状态</th>
+                  <th></th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {filtered.map((r) => (
+                  <tr
+                    key={r.id}
+                    className="match-row"
+                    style={{ opacity: r.data_tier === 'simulated' ? 0.85 : 1 }}
+                    onClick={() => navigate(`/matches/${r.id}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') navigate(`/matches/${r.id}`)
+                    }}
+                    tabIndex={0}
+                    role="link"
+                  >
+                    <td className="mono">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void navigator.clipboard?.writeText(r.jc_match_no || '')
+                        }}
+                        title="复制编号"
+                      >
+                        {r.jc_match_no || '—'}
+                      </button>
+                    </td>
+                    <td>{r.league_code || '—'}</td>
+                    <td className="mono">{bj(r.kickoff_at)}</td>
+                    <td>
+                      {r.home_team} vs {r.away_team}{' '}
+                      {r.research_only && <span className="badge research">研究用</span>}
+                      {r.data_tier === 'simulated' && <span className="badge sandbox">simulated</span>}
+                    </td>
+                    <td className="mono">
+                      {r.odds_1x2?.H ?? '—'} / {r.odds_1x2?.D ?? '—'} / {r.odds_1x2?.A ?? '—'}
+                    </td>
+                    <td>
+                      <span
+                        className={`badge ${r.fixture_verify_status?.startsWith('VERIFIED') ? 'ok' : 'danger'}`}
+                        title={r.fixture_ref || ''}
+                      >
+                        {r.fixture_verify_status?.startsWith('VERIFIED') ? '已核验' : '未核验'}
+                      </span>{' '}
+                      <span className={`badge ${r.completeness_passed ? 'ok' : 'danger'}`}>
+                        {r.completeness_passed ? '齐全' : '不完整'}
+                      </span>
+                    </td>
+                    <td>
+                      <Link to={`/matches/${r.id}`} onClick={(e) => e.stopPropagation()} className="row-link">
+                        深度分析 →
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

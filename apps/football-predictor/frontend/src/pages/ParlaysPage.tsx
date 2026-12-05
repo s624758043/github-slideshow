@@ -250,30 +250,46 @@ function AutoParlays() {
   return (
     <div className="panel" data-testid="auto-parlays">
       <h2>自动筛选串关（2/3/6）</h2>
-      <p className="muted">
-        风险偏好：{riskPref}（min EV={minEv}）。
-        <strong>正式</strong>：仅完整度通过、非模拟、非外部 λ 的正 EV（五玩法）。
-        <strong>研究用</strong>：允许 RESEARCH_ONLY 场次；只用已有 SP 的胜平负/让球；缺 SP 跳过且不造赔率；结果非正式价值，不写稳胆/购买金额。
-      </p>
-      <div className="filters">
+      <p className="muted">风险偏好：{riskPref}（min EV={minEv}）。勾选场次可选；不勾选则正式=完整度通过场，研究用=全部已导入场。</p>
+      <div className="mode-compare">
+        <div className="mode-card formal">
+          <h3>正式门槛</h3>
+          <ul className="muted">
+            <li>完整度通过 · 非模拟 · 非外部 λ</li>
+            <li>五玩法正 EV</li>
+            <li>今天 16 场通常出不了方案</li>
+          </ul>
+          <button onClick={() => void run(false)} disabled={loading}>
+            生成 2/3/6 串（正式）
+          </button>
+        </div>
+        <div className="mode-card research">
+          <h3>
+            研究用 <span className="badge research">RESEARCH_ONLY</span>
+          </h3>
+          <ul className="muted">
+            <li>允许研究用场次</li>
+            <li>仅胜平负/让球<strong>已有 SP</strong>（缺则跳过，不造赔率）</li>
+            <li>非正式价值 · 不写稳胆/购买金额 · 非绿色可行动</li>
+          </ul>
+          <button
+            className="research-cta"
+            data-testid="generate-research-parlays"
+            onClick={() => void run(true)}
+            disabled={loading}
+          >
+            生成研究用 2/3/6 串
+          </button>
+        </div>
+      </div>
+      <div className="filters match-pick">
         {matches.map((m) => (
           <label key={m.id} style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
             <input type="checkbox" checked={selected.includes(m.id)} onChange={() => toggle(m.id)} />
             <span className="mono">{m.jc_match_no || m.id}</span>
+            {m.research_only && <span className="badge research">研究</span>}
           </label>
         ))}
-        <button onClick={() => void run(false)} disabled={loading}>
-          生成 2/3/6 串（正式门槛）
-        </button>
-        <button
-          className="research"
-          data-testid="generate-research-parlays"
-          onClick={() => void run(true)}
-          disabled={loading}
-          title="允许 research_only；仅胜平负/让球已有 SP"
-        >
-          生成研究用 2/3/6 串
-        </button>
       </div>
       {err && <div className="banner">{err}</div>}
       {result && (result.code === 'RESEARCH_ONLY' || result.research_only) && (
@@ -290,43 +306,37 @@ function AutoParlays() {
       {result && (!result.plans || result.plans.length === 0) && (
         <div className="empty">{result.message || '没有合适机会'}</div>
       )}
-      {result?.plans?.map((p: any, idx: number) => (
-        <div key={idx} className={`panel ${research ? 'research-plan' : ''}`} style={{ background: 'var(--bg1)' }}>
-          <h3>
-            {research && <span className="badge warn">研究用</span>}{' '}
-            {p.parlay_type} · 组合 SP {p.combined_odds?.toFixed?.(3)} · 研究 EV {p.combined_ev?.toFixed?.(3)}
-          </h3>
-          <p className="muted">
-            联合概率（独立近似）{p.combined_prob?.toFixed?.(5)}
-            {research ? ' · 研究计算，非正式价值' : ''}
-          </p>
-          {p.correlation_risks?.length > 0 && <div className="banner">相关风险：{p.correlation_risks.join('；')}</div>}
-          <table>
-            <thead>
-              <tr>
-                <th>编号</th>
-                <th>选项</th>
-                <th>已有 SP</th>
-                <th>模型概率</th>
-                {research && <th>研究 EV</th>}
-              </tr>
-            </thead>
-            <tbody>
+      <div className={`plan-list ${research ? 'plan-list-research' : ''}`}>
+        {result?.plans?.map((p: any, idx: number) => (
+          <div key={idx} className={`panel plan-card ${research ? 'research-plan' : ''}`}>
+            <h3>
+              {research && <span className="badge research">研究用</span>}{' '}
+              {p.parlay_type} · 组合 SP {p.combined_odds?.toFixed?.(3)}
+              {research ? ` · 研究 EV ${p.combined_ev?.toFixed?.(3)}` : ` · EV ${p.combined_ev?.toFixed?.(3)}`}
+            </h3>
+            <p className="muted">
+              联合概率（独立近似）{pct(p.combined_prob)}
+              {research ? ' · 研究计算，非正式价值' : ''}
+            </p>
+            {p.correlation_risks?.length > 0 && (
+              <div className="banner">相关风险：{p.correlation_risks.join('；')}</div>
+            )}
+            <ul className="leg-readable">
               {p.legs?.map((l: any, i: number) => (
-                <tr key={i}>
-                  <td className="mono">{l.jc_match_no}</td>
-                  <td>
+                <li key={i}>
+                  <span className="mono leg-no">{l.jc_match_no}</span>
+                  <span className="leg-sel">
                     {PLAY_LABELS[l.play_type] || l.play_type}:{selectionLabel(l.play_type, l.selection_key)}
-                  </td>
-                  <td className="mono">{l.odds_decimal}</td>
-                  <td className="mono">{pct(l.model_prob)}</td>
-                  {research && <td className="mono">{l.ev != null ? Number(l.ev).toFixed(3) : '—'}</td>}
-                </tr>
+                  </span>
+                  <span className="mono muted">SP {l.odds_decimal}</span>
+                  <span className="mono">P {pct(l.model_prob)}</span>
+                  {research && l.ev != null && <span className="mono muted">EV {Number(l.ev).toFixed(3)}</span>}
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
+            </ul>
+          </div>
+        ))}
+      </div>
       {result?.notes?.length > 0 && (
         <ul className="muted" style={{ fontSize: 12 }}>
           {(result.notes as string[]).map((n) => (

@@ -36,6 +36,8 @@ export type MatchRow = {
   fixture_verify_status?: string
   completeness_passed: boolean
   completeness_items: { key: string; ok: boolean; detail: string }[]
+  research_only?: boolean
+  has_external_lambda?: boolean
 }
 
 export type ParlayLeg = {

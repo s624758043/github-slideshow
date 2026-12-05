@@ -93,14 +93,39 @@ export default function MatchDetailPage() {
     }
   }
 
+  const modeScore =
+    pred?.scores_top &&
+    Object.entries(pred.scores_top as Record<string, number>)
+      .filter(([k]) => k !== 'other')
+      .sort((a, b) => Number(b[1]) - Number(a[1]))[0]
+  const totals = pred?.totals as Record<string, number> | undefined
+  const band = (keys: string[]) =>
+    totals ? keys.reduce((s, k) => s + (Number(totals[k]) || 0), 0) : null
+  const totalBands = totals
+    ? {
+        low: band(['0', '1']),
+        mid: band(['2', '3']),
+        high: band(['4', '5', '6', '7+']),
+      }
+    : null
+  const researchMatch = Boolean(pred?.research_only)
+  const jumpResearch = () => {
+    document.getElementById('play-markets')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
-    <div>
-      <p>
+    <div className="detail-page">
+      <p className="crumb">
         <Link to="/">← 返回列表</Link>
+        {' · '}
+        <Link to="/today-report">今日报告</Link>
+        {' · '}
+        <Link to="/parlays">串关方案</Link>
       </p>
       <div className="panel">
         <h2>
-          {m.jc_match_no || '无编号'} · {m.home_team} vs {m.away_team}
+          {m.jc_match_no || '无编号'} · {m.home_team} vs {m.away_team}{' '}
+          {researchMatch && <span className="badge research">研究用 RESEARCH_ONLY</span>}
         </h2>
         <div className="muted mono">
           {m.league_code} · 北京时间 {bj(m.kickoff_at)} · 让球 {m.handicap_line ?? '—'} · tier={m.data_tier}
@@ -132,6 +157,11 @@ export default function MatchDetailPage() {
           >
             导出 Excel 报告
           </button>
+          {researchMatch && (
+            <button className="research-cta" type="button" onClick={jumpResearch}>
+              加入研究过关 ↓
+            </button>
+          )}
         </div>
         {freezeMsg && <div className="banner">{freezeMsg}</div>}
         {primary && (
@@ -141,6 +171,54 @@ export default function MatchDetailPage() {
           </div>
         )}
       </div>
+
+      {pred?.probability_status === 'OK' && (
+        <details className="panel brief-panel" open>
+          <summary>
+            <strong>本场简报</strong>
+            <span className="muted"> · λ / 众数比分 / 总球区间 / 分歧</span>
+          </summary>
+          <div className="grid-3" style={{ marginTop: 10 }}>
+            <div className="stat">
+              <div className="label">λ 主 / 客（{sel.lambda_source === 'external' ? '外部' : '本系统'}）</div>
+              <div className="value">
+                {pred.lambda_home?.toFixed(2)} / {pred.lambda_away?.toFixed(2)}
+              </div>
+            </div>
+            <div className="stat">
+              <div className="label">众数比分</div>
+              <div className="value">
+                {modeScore ? `${modeScore[0]}（${pct(Number(modeScore[1]))}）` : '—'}
+              </div>
+            </div>
+            <div className="stat">
+              <div className="label">总球 0–1 / 2–3 / 4+</div>
+              <div className="value" style={{ fontSize: '1rem' }}>
+                {totalBands
+                  ? `${pct(totalBands.low!)} / ${pct(totalBands.mid!)} / ${pct(totalBands.high!)}`
+                  : '—'}
+              </div>
+            </div>
+          </div>
+          <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
+            {sel.lambda_reason || '—'}
+            {(pred.warnings || []).length > 0 ? ` · 分歧/警告：${(pred.warnings as string[]).join('；')}` : ' · 无额外分歧警告'}
+            {researchMatch ? ' · 研究用，非正式价值' : ''}
+          </p>
+        </details>
+      )}
+
+      {researchMatch && (
+        <div className="sticky-research-bar" data-testid="sticky-research-bar">
+          <span>
+            <span className="badge research">研究用</span> 本场非正式价值结论
+          </span>
+          <button className="research-cta" type="button" onClick={jumpResearch}>
+            加入研究过关
+          </button>
+          <Link to="/parlays">去串关页生成研究用方案 →</Link>
+        </div>
+      )}
 
       <div className="panel">
         <h3>数据完整性</h3>
@@ -252,7 +330,13 @@ export default function MatchDetailPage() {
                   <ProbTable probs={pred.htft} play="htft" />
                 </>
               ) : (
-                <div className="banner">NOT_AVAILABLE：{pred.htft_reason}</div>
+                <div className="banner htft-unavailable">
+                  <strong>半全场 NOT_AVAILABLE</strong>
+                  <div>
+                    {pred.htft_reason ||
+                      '同联赛带半场比分样本不足（门槛通常 ≥30），无法建模；日职/日乙/澳超/葡超/荷甲本期无先验。'}
+                  </div>
+                </div>
               )}
               <h4>爆冷</h4>
               <table>
@@ -281,14 +365,14 @@ export default function MatchDetailPage() {
       )}
 
       {mk && (
-        <div className="panel">
-          <h3>各玩法 SP / 模型概率 / EV（竞彩 SP）</h3>
+        <div className="panel" id="play-markets">
+          <h3>各玩法 SP / 模型概率 / EV</h3>
           <p className="muted">
-            无 SP 的选项可「加入研究过关」后到串关页手填当前 SP（不造赔率）。研究用（RESEARCH_ONLY）结果不构成正式价值结论；正 EV 不会标成可行动绿色。
+            分区：胜平负 · 让球 · 比分 · 总进球 · 半全场。无 SP 可加入后手填（不造赔率）。研究用正 EV 不以绿色可行动样式展示。
           </p>
           {pred?.research_only && (
             <div className="banner research-banner">
-              本场为研究用数据。点右侧琥珀色「加入研究过关」进入串关篮；或到串关页点「生成研究用 2/3/6 串」自动筛胜平负/让球已有 SP。
+              本场研究用。琥珀色「加入研究过关」固定可用；串关页也可「生成研究用 2/3/6 串」（仅胜平负/让球已有 SP）。
             </div>
           )}
           {PLAY_ORDER.map((play) => {
@@ -314,48 +398,51 @@ export default function MatchDetailPage() {
                 label: `${m.jc_match_no} ${m.home_team}vs${m.away_team} ${PLAY_LABELS[play]}:${selectionLabel(play, bestKey)}`,
               })
             }
+            const unavailable = v.code === 'NOT_AVAILABLE' || (!keys.length && v.code)
             return (
-              <div key={play} data-play={play} style={{ marginBottom: 18 }}>
-                <h4>
-                  {PLAY_LABELS[play]}{' '}
-                  {v.research_only && <span className="badge warn">研究用 RESEARCH_ONLY</span>}{' '}
-                  {v.code && <span className="badge">{v.code}</span>}
-                </h4>
-                {researchPlay && keys.length > 0 && (
-                  <div className="research-add-row">
-                    {inCart(play, bestKey) ? (
-                      <button
-                        onClick={() =>
-                          removeLeg({
-                            match_id: matchId,
-                            play_type: play,
-                            selection_key: bestKey,
-                          })
-                        }
-                      >
-                        移出研究过关
-                      </button>
-                    ) : (
-                      <button
-                        className="research-cta"
-                        data-testid={`add-research-${play}`}
-                        onClick={quickAdd}
-                        title={
-                          quoteBy[bestKey]?.odds_decimal != null
-                            ? `带入已有 SP ${quoteBy[bestKey].odds_decimal}`
-                            : '无 SP：加入后请在串关页手填'
-                        }
-                      >
-                        加入研究过关
-                        {bestKey ? `（${selectionLabel(play, bestKey)}）` : ''}
-                      </button>
-                    )}
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      {quoteBy[bestKey]?.odds_decimal != null
-                        ? '一键加入当前玩法研究 EV 最高且已有 SP 的选项'
-                        : '本玩法暂无 SP，加入后需手填'}
-                    </span>
-                  </div>
+              <section key={play} data-play={play} className={`play-section ${researchPlay ? 'play-research' : ''}`}>
+                <div className="play-section-head">
+                  <h4>
+                    {PLAY_LABELS[play]}{' '}
+                    {v.research_only && <span className="badge research">研究用</span>}{' '}
+                    {v.code && <span className="badge">{v.code}</span>}
+                  </h4>
+                  {researchPlay && !unavailable && keys.length > 0 && (
+                    <div className="research-add-row">
+                      {inCart(play, bestKey) ? (
+                        <button
+                          onClick={() =>
+                            removeLeg({
+                              match_id: matchId,
+                              play_type: play,
+                              selection_key: bestKey,
+                            })
+                          }
+                        >
+                          移出研究过关
+                        </button>
+                      ) : (
+                        <button
+                          className="research-cta"
+                          data-testid={`add-research-${play}`}
+                          onClick={quickAdd}
+                          title={
+                            quoteBy[bestKey]?.odds_decimal != null
+                              ? `带入已有 SP ${quoteBy[bestKey].odds_decimal}`
+                              : '无 SP：加入后请在串关页手填'
+                          }
+                        >
+                          加入研究过关
+                          {bestKey ? `（${selectionLabel(play, bestKey)}）` : ''}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {play === 'htft' && v.code === 'NOT_AVAILABLE' && (
+                  <p className="htft-reason">
+                    原因：{v.prob_reason || v.message || pred?.htft_reason || '同联赛半场样本不足，无法输出半全场概率。'}
+                  </p>
                 )}
                 {(v.warnings || []).length > 0 && (
                   <div className="banner" style={{ fontSize: 12 }}>
@@ -365,55 +452,57 @@ export default function MatchDetailPage() {
                 {!keys.length ? (
                   <div className="muted">{v.prob_reason || v.message}</div>
                 ) : (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>选项</th>
-                        <th>模型概率</th>
-                        <th>SP</th>
-                        <th>Fair Odds</th>
-                        <th>EV{v.research_only ? '（研究用）' : ''}</th>
-                        <th></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {keys.map((k) => {
-                        const q = quoteBy[k]
-                        const leg = {
-                          match_id: matchId,
-                          play_type: play,
-                          selection_key: k,
-                          odds_decimal: q?.odds_decimal ?? null,
-                          label: `${m.jc_match_no} ${m.home_team}vs${m.away_team} ${PLAY_LABELS[play]}:${selectionLabel(play, k)}`,
-                        }
-                        return (
-                          <tr key={k}>
-                            <td>{selectionLabel(play, k)}</td>
-                            <td className="mono">{pct(v.probs[k])}</td>
-                            <td className="mono">{q?.odds_decimal ?? '—'}</td>
-                            <td className="mono">{(1 / Number(v.probs[k])).toFixed(2)}</td>
-                            <td className="mono" style={{ color: showGreen && q && q.ev > 0 ? 'var(--ok)' : undefined }}>
-                              {q ? q.ev.toFixed(3) : '—'}
-                            </td>
-                            <td>
-                              {inCart(play, k) ? (
-                                <button onClick={() => removeLeg(leg)}>移出过关</button>
-                              ) : (
-                                <button
-                                  className={researchPlay ? 'research' : undefined}
-                                  onClick={() => addLeg(leg)}
-                                >
-                                  {researchPlay ? '加入研究过关' : '加入过关'}
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>选项</th>
+                          <th>模型概率</th>
+                          <th>SP</th>
+                          <th>Fair Odds</th>
+                          <th>EV{v.research_only ? '（研究用）' : ''}</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {keys.map((k) => {
+                          const q = quoteBy[k]
+                          const leg = {
+                            match_id: matchId,
+                            play_type: play,
+                            selection_key: k,
+                            odds_decimal: q?.odds_decimal ?? null,
+                            label: `${m.jc_match_no} ${m.home_team}vs${m.away_team} ${PLAY_LABELS[play]}:${selectionLabel(play, k)}`,
+                          }
+                          return (
+                            <tr key={k}>
+                              <td>{selectionLabel(play, k)}</td>
+                              <td className="mono">{pct(v.probs[k])}</td>
+                              <td className="mono">{q?.odds_decimal ?? '—'}</td>
+                              <td className="mono">{(1 / Number(v.probs[k])).toFixed(2)}</td>
+                              <td className="mono" style={{ color: showGreen && q && q.ev > 0 ? 'var(--ok)' : undefined }}>
+                                {q ? q.ev.toFixed(3) : '—'}
+                              </td>
+                              <td>
+                                {inCart(play, k) ? (
+                                  <button onClick={() => removeLeg(leg)}>移出过关</button>
+                                ) : (
+                                  <button
+                                    className={researchPlay ? 'research' : undefined}
+                                    onClick={() => addLeg(leg)}
+                                  >
+                                    {researchPlay ? '加入研究过关' : '加入过关'}
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
-              </div>
+              </section>
             )
           })}
         </div>
