@@ -15,6 +15,11 @@ from sqlalchemy.orm import Session
 
 from app.adapters.dtos import DataTier, MarketType
 from app.application.evaluate_value import PLAY_TYPES
+from app.application.model_max_plan import (
+    PLAN_ALGORITHM,
+    build_model_max_plan,
+    slate_from_single_modes,
+)
 from app.application.parlay_service import ParlayService
 from app.application.predict import PredictMatch, PredictionOutput
 from app.infrastructure import models as m
@@ -47,6 +52,10 @@ class TodayPlansResult:
     max_prob_combos: dict[str, Any]
     notes: list[str] = field(default_factory=list)
     missing_sp_summary: list[str] = field(default_factory=list)
+    plan_version: str = PLAN_ALGORITHM
+    exit: str = "model_max_prob"
+    model_max_plan: dict[str, Any] = field(default_factory=dict)
+    slate_id: Optional[str] = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -80,6 +89,7 @@ class TodayPlansService:
         parlay_types: Sequence[str] = ("2x1", "3x1", "6x1"),
         research_min_ev: float = -1.0,
         now: Optional[datetime] = None,
+        model_slate: Optional[dict[str, Any]] = None,
     ) -> TodayPlansResult:
         now = now or datetime.now(timezone.utc)
         notes = [
@@ -88,6 +98,7 @@ class TodayPlansService:
             "最大概率组合：各玩法取模型概率最大选项；无比分/总球 SP 仍可出研究组合并标缺 SP",
             "半全场仅在有模型先验时出现；缺 SP 不造赔率",
             "晚场未开球优先入串；已开球默认排除（可在结果中标出）",
+            "方案版本走模型最大概率出口：不看盘口，SP 只作对照",
         ]
 
         matches = self._load_matches(match_ids)
@@ -159,9 +170,30 @@ class TodayPlansService:
             eligible_sorted, pred_cache, single_modes, sizes=[int(p[0]) for p in parlay_types]
         )
 
+        if model_slate is not None:
+            model_plan = build_model_max_plan(
+                model_slate.get("matches") or [],
+                plan_version=str(model_slate.get("plan_version") or PLAN_ALGORITHM),
+                slate_id=model_slate.get("slate_id"),
+                source=model_slate.get("source"),
+            )
+        else:
+            model_plan = build_model_max_plan(
+                slate_from_single_modes(single_modes),
+                plan_version=PLAN_ALGORITHM,
+            )
+        research_empty = not (research.plans or [])
+        if research_empty:
+            notes.append(
+                "研究门没有组成方案，已改走模型最大概率出口：方向只看模型概率，盘口只作对照。"
+            )
+        message = "今日研究方案已生成（含最大概率组合）"
+        if model_slate is not None or research_empty:
+            message = "今日方案走模型最大概率出口（方向不看盘口；研究门挡空时仍给出结果）"
+
         return TodayPlansResult(
             code=RESEARCH_ONLY,
-            message="今日研究方案已生成（含最大概率组合）",
+            message=message,
             research_only=True,
             generated_at=now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             kickoff_policy="exclude_kicked_off" if not include_kicked_off else "include_kicked_off_marked",
@@ -171,6 +203,10 @@ class TodayPlansService:
             max_prob_combos=max_prob,
             notes=notes,
             missing_sp_summary=sorted(set(missing_summary)),
+            plan_version=model_plan["plan_version"],
+            exit="model_max_prob",
+            model_max_plan=model_plan,
+            slate_id=model_plan.get("slate_id"),
         )
 
     def _load_matches(self, match_ids: Optional[Sequence[int]]) -> list[m.Match]:

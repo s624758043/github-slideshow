@@ -30,9 +30,12 @@ function LegList({ legs }: { legs: any[] }) {
           {leg.play_label || leg.play_type} <strong>{leg.selection_label || leg.selection_key}</strong>
           {' · '}
           <span className="mono">{pct(leg.model_prob)}</span>
+          {leg.sp_reference != null && (
+            <span className="mono"> · 对照 SP {leg.sp_reference}</span>
+          )}
           {leg.odds_decimal != null ? (
             <span className="mono"> · SP {leg.odds_decimal}</span>
-          ) : (
+          ) : leg.sp_reference != null || leg.prob_source ? null : (
             <span className="badge warn">缺 SP</span>
           )}
           {leg.missing_sp && leg.odds_decimal != null ? <span className="badge warn">缺 SP</span> : null}
@@ -47,13 +50,15 @@ export default function TodayReportPage() {
   const [plans, setPlans] = useState<TodayPlans | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [slateName, setSlateName] = useState('jc_261207')
   const [tab, setTab] = useState<'modes' | 'max_prob' | 'research_ev'>('max_prob')
 
   const generate = async () => {
     setBusy(true)
     setErr(null)
     try {
-      const out = await api.todayPlans()
+      const name = slateName.trim()
+      const out = await api.todayPlans(name ? { slate_name: name } : {})
       setPlans(out)
       setTab('max_prob')
     } catch (e: any) {
@@ -70,10 +75,20 @@ export default function TodayReportPage() {
     <div className="panel today-report">
       <h2>今日报告 · 研究方案</h2>
       <p className="muted">
-        预测结果 + 比赛方案（研究用可行动流程）。一律 <span className="badge research">RESEARCH_ONLY</span>
-        ；不写稳胆/购买金额；正式价值门槛仍挡 research_only。
+        预测结果 + 比赛方案。一律 <span className="badge research">RESEARCH_ONLY</span>
+        。页顶方案版本是模型最大概率，盘口只作对照。正式价值门槛仍挡 research_only。
       </p>
       <div className="filters" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <label className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          方案快照
+          <input
+            value={slateName}
+            onChange={(e) => setSlateName(e.target.value)}
+            placeholder="留空则用库内场次"
+            aria-label="方案快照"
+            style={{ width: 140 }}
+          />
+        </label>
         <button className="primary research-cta" onClick={() => void generate()} disabled={busy} data-testid="gen-today-plans">
           {busy ? '生成中…' : '一键生成今日方案'}
         </button>
@@ -98,8 +113,10 @@ export default function TodayReportPage() {
 
       {!plans && (
         <div className="empty-hint">
-          <p>先在首页导入 <code>jc_261205</code>，再点上方「一键生成今日方案」。</p>
-          <p className="muted">含：单场众数、研究 EV 2/3/6 串、各玩法最大概率组合、混合最大概率。</p>
+          <p>
+            快照填 <code>jc_261207</code> 直接出今天五场的方案版本；留空则用已导入场次。研究门没有 SP 方案时，仍走模型最大概率。
+          </p>
+          <p className="muted">含胜平负、半全场、比分（情景 / 泊松格子）、总进球，以及可跨玩法的最大概率搭配。SP 只作对照。</p>
         </div>
       )}
 
@@ -108,10 +125,69 @@ export default function TodayReportPage() {
           <div className="banner research-banner" data-testid="research-only-banner">
             <strong>{plans.code}</strong> · {plans.message}
             <div className="muted" style={{ marginTop: 4 }}>
+              方案版本 <span className="mono" data-testid="plan-version">{plans.plan_version || '—'}</span>
+              {' · '}
               生成于 {bj(plans.generated_at)} · 开球策略：{plans.kickoff_policy}
               {kicked.length > 0 && ` · 已开球 ${kicked.length} 场已排除/标记`}
             </div>
           </div>
+
+          {plans.model_max_plan?.rows && (
+            <div className="report-block" data-testid="model-max-plan">
+              <h3>模型最大概率 · {plans.model_max_plan.plan_version}</h3>
+              <p className="muted">
+                RESEARCH。方向不看盘口。比分情景不改泊松数字。半全场未过门禁则为 NOT_AVAILABLE。
+              </p>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>编号</th>
+                      <th>对阵</th>
+                      <th>开球</th>
+                      <th>胜平负</th>
+                      <th>半全场</th>
+                      <th>比分情景</th>
+                      <th>泊松格子</th>
+                      <th>总进球</th>
+                      <th>本场最大项</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plans.model_max_plan.rows.map((row: any) => (
+                      <tr key={row.jc_match_no}>
+                        <td className="mono">{row.jc_match_no}</td>
+                        <td>{row.match}</td>
+                        <td className="mono">{row.kickoff_beijing}</td>
+                        <td>{row.one_x_two}</td>
+                        <td>{row.htft}</td>
+                        <td>{row.score_scenarios}</td>
+                        <td>{row.score_poisson}</td>
+                        <td>{row.total_goals}</td>
+                        <td>{row.best_leg}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <h4>
+                最佳搭配 · 合计{' '}
+                {plans.model_max_plan.best_combo?.combined_model_prob == null
+                  ? '—'
+                  : `${(plans.model_max_plan.best_combo.combined_model_prob * 100).toFixed(2)}%`}{' '}
+                · RESEARCH
+              </h4>
+              <LegList legs={plans.model_max_plan.best_combo?.legs || []} />
+              {plans.model_max_plan.share_markdown && (
+                <details>
+                  <summary>可转发表</summary>
+                  <pre className="mono" style={{ whiteSpace: 'pre-wrap' }}>
+                    {plans.model_max_plan.share_markdown}
+                  </pre>
+                </details>
+              )}
+            </div>
+          )}
 
           {missing.length > 0 && (
             <details className="report-block" open>
@@ -257,7 +333,7 @@ export default function TodayReportPage() {
           {tab === 'research_ev' && (
             <div>
               <p className="muted">
-                {plans.research_parlays?.message} · 仅胜平负/让球且需已有 SP（研究 EV 路径）。
+                {plans.research_parlays?.message} · 仅胜平负/让球且需已有 SP。这组不作为方案方向，方向见上方模型最大概率。
               </p>
               {(plans.research_parlays?.plans || []).length === 0 && (
                 <p className="muted">无 EV 串关腿；请看「最大概率组合」。</p>
