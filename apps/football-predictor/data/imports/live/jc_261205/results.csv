@@ -1,0 +1,17 @@
+external_match_key,ht_home_goals,ht_away_goals,ft_home_goals,ft_away_goals,source_name,source_url,collected_at,data_tier,data_status
+jc261205_周六001,,,0,0,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六002,,,0,1,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六003,,,1,1,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六004,0,0,1,0,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六006,1,1,1,2,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六007,1,0,2,0,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六008,1,1,1,3,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六009,0,0,2,0,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六010,1,1,1,2,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六011,1,1,1,1,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六017,4,1,4,4,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六018,1,1,2,1,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六019,0,0,2,2,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六020,0,1,1,2,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六021,0,0,0,2,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
+jc261205_周六022,0,0,0,0,settlement_append_90min,store:docs/JC261205_FULL_SETTLEMENT.md,2026-12-07T02:05:00+00:00,manual,ok
