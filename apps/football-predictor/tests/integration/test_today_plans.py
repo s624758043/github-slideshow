@@ -93,3 +93,27 @@ def test_today_plans_excludes_kicked_off(client_and_factory, monkeypatch):
     eligible = out["max_prob_combos"]["eligible_match_ids_late_first"]
     kicked_ids = {m["match_id"] for m in kicked}
     assert not (set(eligible) & kicked_ids)
+
+
+def test_empty_research_gate_uses_model_max_slate(client_and_factory):
+    """No imported matches: research parlays stay empty; published slate still returns a plan."""
+    client, _ = client_and_factory
+    out = client.post("/api/plans/today", json={"slate_name": "jc_261207"}).json()
+    assert out["code"] == "RESEARCH_ONLY"
+    assert out["exit"] == "model_max_prob"
+    assert out["plan_version"] == "JC261207-MODEL-MAX-V0"
+    assert out["research_parlays"]["plans"] == []
+    plan = out["model_max_plan"]
+    assert plan["uses_odds"] is False
+    assert plan["direction"] == "model_only"
+    legs = plan["best_combo"]["legs"]
+    assert len(legs) == 5
+    assert [leg["selection_key"] for leg in legs] == ["H", "H", "A", "H", "H"]
+    assert legs[2]["prob_source"] == "poisson"
+    assert "胜平负" in plan["share_markdown"]
+    assert "情景" in plan["share_markdown"]
+    m3 = next(m for m in plan["matches"] if m["jc_match_no"] == "周一003")
+    assert m3["plays"]["htft"]["selection_key"] == "AA"
+    assert m3["plays"]["correct_score"]["scenarios"][0]["origin"] == "情景"
+    blob = str(plan)
+    assert "stake" not in blob and "bankroll" not in blob

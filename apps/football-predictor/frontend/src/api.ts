@@ -95,6 +95,7 @@ export const api = {
     match_ids?: number[]
     include_kicked_off?: boolean
     research_min_ev?: number
+    slate_name?: string
   }) =>
     req<{
       code: string
@@ -102,6 +103,10 @@ export const api = {
       research_only: boolean
       generated_at: string
       kickoff_policy: string
+      plan_version?: string
+      exit?: string
+      slate_id?: string | null
+      model_max_plan?: any
       matches: any[]
       single_modes: any[]
       research_parlays: any

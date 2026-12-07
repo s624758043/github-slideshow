@@ -98,6 +98,12 @@ class TodayPlansRequest(BaseModel):
     research_min_ev: float = Field(
         -1.0, description="EV floor for research SP parlays (not formal)"
     )
+    slate_name: Optional[str] = Field(
+        None, description="Load data/imports/live/{slate_name}/model_slate.json"
+    )
+    model_slate: Optional[dict] = Field(
+        None, description="Inline published model snapshot; odds inside are reference only"
+    )
 
 
 class MixedLeg(BaseModel):
@@ -200,14 +206,25 @@ def create_app(
     @app.post("/api/plans/today")
     def plans_today(body: TodayPlansRequest | None = None, db: Session = Depends(get_db)) -> dict:
         """一键今日研究方案：单场众数 + research EV 串 + 最大概率组合（含缺 SP 标记）。"""
+        from app.application.model_max_plan import SlateError, load_model_slate
         from app.application.today_plans import TodayPlansService
 
         body = body or TodayPlansRequest()
+        slate = body.model_slate
+        if slate is None and body.slate_name:
+            try:
+                slate = load_model_slate(_imports_root().parent.parent, body.slate_name)
+            except SlateError as exc:
+                status = 404 if exc.code == "SLATE_NOT_FOUND" else 400
+                raise HTTPException(
+                    status_code=status, detail={"code": exc.code, "message": str(exc)}
+                ) from exc
         return TodayPlansService(db).generate(
             match_ids=body.match_ids,
             include_kicked_off=body.include_kicked_off,
             parlay_types=tuple(body.parlay_types),
             research_min_ev=body.research_min_ev,
+            model_slate=slate,
         ).as_dict()
 
     @app.post("/api/parlays/mixed")
