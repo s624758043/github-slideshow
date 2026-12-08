@@ -42,6 +42,10 @@ def test_predict_persists_model_version_and_hash(session, fixtures_complete, tmp
     assert out1.home_sample_size >= 1
     assert out1.away_sample_size >= 1
     assert "underdog_win" in out1.upset
+    assert out1.published["poisson"]["max_cell"]["score"]
+    assert out1.published["negative_binomial"]["replaces_poisson"] is False
+    assert len(out1.published["poisson"]["top_cells"]) == 8
+    assert set(out1.published["poisson"]["total_goals"]["p"]) == {"0", "1", "2", "3", "4", "5+"}
 
     run = session.get(m.PredictionRun, out1.run_id)
     assert run is not None

@@ -23,6 +23,7 @@ from app.domain.markets import (
     total_goals_probs,
 )
 from app.domain.poisson import build_dixon_coles_matrix
+from app.domain.score_output import publish as publish_score_output
 from app.domain.strength import MatchSample, build_venue_index, estimate_league_priors, expected_goals
 from app.domain.upset import compute_upset_metrics
 from app.infrastructure import models as m
@@ -47,7 +48,8 @@ PROB_OK = "OK"
 NO_PROBABILITY = "NO_PROBABILITY"
 NOT_AVAILABLE = "NOT_AVAILABLE"
 DISTRIBUTION_BASIS = (
-    "比分、总进球、胜平负(原始) 均来自同一 Dixon-Coles full_grid；"
+    "比分和总进球的 published 给出整张分布里概率最高的若干格、最大格与次格的百分点差，以及 P(0) 到 P(5+)、0–1、2–3、4+、期望和众数；负二项与独立泊松并排，不替换泊松概率，最大格不是推荐比分。"
+    "竞彩胜平负、让球、比分 31 项、总进球 0–7+ 仍来自同一 Dixon-Coles full_grid；"
     "让球用 0–max_goals 截断网格 + 尾部代理比分 (9,9) 结算，与 full_grid 可有约 0.1–0.3pp 差；"
     "半全场是同 λ 的独立半场+下半场模型，不是主矩阵边际，全场边际与胜平负可有约 1pp 差；"
     "one_x_two_calibrated 只对胜平负三项做温度缩放，不改比分格；T=1 表示未校准占位"
@@ -103,6 +105,7 @@ class PredictionOutput:
     warnings: list[str] = field(default_factory=list)
     handicap_note: str = HANDICAP_NOTE
     htft_model_note: str = HTFT_MODEL_NOTE
+    published: dict[str, Any] = field(default_factory=dict)
 
     def market_probs(self, play_type: str) -> Optional[dict[str, float]]:
         """Raw-joint-distribution probabilities for one play; None when unavailable."""
@@ -387,6 +390,7 @@ class PredictMatch:
             htft_reason=htft_reason,
             param_selection=selection,
             warnings=warnings,
+            published=publish_score_output(lh, la),
         )
 
     def _no_probability(
