@@ -7,7 +7,13 @@ from pathlib import Path
 
 from app.domain.markets import one_x_two_from_matrix, score_probs, total_goals_probs
 from app.domain.poisson import build_dixon_coles_matrix
-from app.domain.strength import MatchSample, bayesian_smooth, build_venue_index
+from app.domain.strength import (
+    MatchSample,
+    bayesian_smooth,
+    build_prekick_index,
+    build_venue_index,
+    expected_goals,
+)
 
 
 def test_md03_one_x_two_sums_to_one() -> None:
@@ -55,3 +61,29 @@ def test_md04_sample_size_and_smoothing() -> None:
     assert raw.sample_size == 3
     assert smoothed.attack_index != raw.attack_index or smoothed.defense_index != raw.defense_index
     assert abs(bayesian_smooth(2.0, 0, 1.0, 5.0) - 1.0) < 1e-12
+
+
+def test_prekick_rates_use_both_venues_and_league_means() -> None:
+    """Home-only window would drop the away games. League bases stay separate."""
+    both = [MatchSample(0, 1, "home"), MatchSample(3, 0, "away")] * 30
+    pre = build_prekick_index("t", "home", both, league_mu=1.5, poisson_k=5.0)
+    home_only = build_venue_index("t", "home", both, league_mu=1.5, kappa=5.0)
+    assert pre.sample_size == 60
+    assert home_only.sample_size == 30
+    assert pre.attack_index > home_only.attack_index
+
+    level = [MatchSample(2, 1, "home"), MatchSample(1, 2, "away")] * 40
+    home = build_prekick_index("h", "home", level, league_mu=1.5, poisson_k=5.0)
+    away = build_prekick_index("a", "away", level, league_mu=1.5, poisson_k=5.0)
+    lh, la = expected_goals(home, away, league_home=2.0, league_away=1.0)
+    assert abs(lh - 2.0) < 0.03
+    assert abs(la - 1.0) < 0.03
+
+    short = build_prekick_index(
+        "s", "home", [MatchSample(4, 0, "away")] * 2, league_mu=1.5, poisson_k=10.0
+    )
+    long = build_prekick_index(
+        "s", "home", [MatchSample(4, 0, "away")] * 40, league_mu=1.5, poisson_k=10.0
+    )
+    assert short.sample_size == 2
+    assert short.attack_index < long.attack_index
