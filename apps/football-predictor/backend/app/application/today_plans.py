@@ -141,6 +141,7 @@ class TodayPlansService:
                     **row,
                     "lambda_home": pred.lambda_home,
                     "lambda_away": pred.lambda_away,
+                    "published": pred.published,
                     "plays": mode_block,
                 }
             )
@@ -245,7 +246,7 @@ class TodayPlansService:
             odds = self._lookup_odds(match.id, pt, sel, pred.handicap_line)
             miss = odds is None
             if miss:
-                missing.append(f"{label} {PLAY_LABELS.get(pt, pt)} 缺 SP（仍给出模型众数 {sel}）")
+                missing.append(f"{label} {PLAY_LABELS.get(pt, pt)} 缺 SP（分布最大格 {sel}，不是推荐项）")
             out[pt] = {
                 "available": True,
                 "selection_key": sel,

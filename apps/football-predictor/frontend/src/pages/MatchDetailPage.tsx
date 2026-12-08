@@ -98,6 +98,31 @@ export default function MatchDetailPage() {
     Object.entries(pred.scores_top as Record<string, number>)
       .filter(([k]) => k !== 'other')
       .sort((a, b) => Number(b[1]) - Number(a[1]))[0]
+  const publishedPoisson = pred?.published?.poisson as
+    | {
+        max_cell: { score: string; probability: number }
+        second_cell: { score: string; probability: number }
+        gap_percentage_points: number
+        top_cells: { score: string; probability: number }[]
+      }
+    | undefined
+  const publishedTotals = pred?.published?.poisson?.total_goals as
+    | {
+        p: Record<string, number>
+        band_0_1: number
+        band_2_3: number
+        band_4_plus: number
+        expectation: number
+        mode: number
+      }
+    | undefined
+  const publishedTail = pred?.published?.negative_binomial as
+    | {
+        max_cell: { score: string; probability: number }
+        total_goals: { band_4_plus: number }
+        max_cell_in_1_1_1_0_2_1?: boolean
+      }
+    | undefined
   const totals = pred?.totals as Record<string, number> | undefined
   const band = (keys: string[]) =>
     totals ? keys.reduce((s, k) => s + (Number(totals[k]) || 0), 0) : null
@@ -176,7 +201,7 @@ export default function MatchDetailPage() {
         <details className="panel brief-panel" open>
           <summary>
             <strong>本场简报</strong>
-            <span className="muted"> · λ / 众数比分 / 总球区间 / 分歧</span>
+            <span className="muted"> · λ / 比分分布 / 总进球尾部 / 分歧</span>
           </summary>
           <div className="grid-3" style={{ marginTop: 10 }}>
             <div className="stat">
@@ -186,20 +211,47 @@ export default function MatchDetailPage() {
               </div>
             </div>
             <div className="stat">
-              <div className="label">众数比分</div>
-              <div className="value">
-                {modeScore ? `${modeScore[0]}（${pct(Number(modeScore[1]))}）` : '—'}
+              <div className="label">最大格（不是推荐比分）</div>
+              <div className="value" style={{ fontSize: '1rem' }}>
+                {publishedPoisson
+                  ? `${publishedPoisson.max_cell.score}（${pct(publishedPoisson.max_cell.probability)}）`
+                  : modeScore
+                    ? `${modeScore[0]}（${pct(Number(modeScore[1]))}）`
+                    : '—'}
+              </div>
+              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                {publishedPoisson
+                  ? `次格 ${publishedPoisson.second_cell.score}（${pct(publishedPoisson.second_cell.probability)}），差 ${Number(publishedPoisson.gap_percentage_points).toFixed(2)} 个百分点`
+                  : '整张分布未返回'}
               </div>
             </div>
             <div className="stat">
               <div className="label">总球 0–1 / 2–3 / 4+</div>
               <div className="value" style={{ fontSize: '1rem' }}>
-                {totalBands
-                  ? `${pct(totalBands.low!)} / ${pct(totalBands.mid!)} / ${pct(totalBands.high!)}`
-                  : '—'}
+                {publishedTotals
+                  ? `${pct(publishedTotals.band_0_1)} / ${pct(publishedTotals.band_2_3)} / ${pct(publishedTotals.band_4_plus)}`
+                  : totalBands
+                    ? `${pct(totalBands.low!)} / ${pct(totalBands.mid!)} / ${pct(totalBands.high!)}`
+                    : '—'}
+              </div>
+              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                {publishedTotals
+                  ? `P(0)…P(5+) ${['0', '1', '2', '3', '4', '5+'].map((k) => pct(publishedTotals.p[k])).join('/')} · 期望 ${Number(publishedTotals.expectation).toFixed(2)} · 众数 ${publishedTotals.mode}`
+                  : '尾部未返回'}
               </div>
             </div>
           </div>
+          {publishedPoisson && (
+            <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
+              泊松高格：
+              {publishedPoisson.top_cells.map((cell) => `${cell.score} ${pct(cell.probability)}`).join('、')}
+              。
+              {publishedTail
+                ? `负二项最大格 ${publishedTail.max_cell.score} ${pct(publishedTail.max_cell.probability)}，4+ ${pct(publishedTail.total_goals.band_4_plus)}，不替换泊松。`
+                : ''}
+              {pred?.published?.max_cell_left_cluster === false ? ' 最大格仍在 1-1 / 1-0 / 2-1。' : ''}
+            </p>
+          )}
           <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
             {sel.lambda_reason || '—'}
             {(pred.warnings || []).length > 0 ? ` · 分歧/警告：${(pred.warnings as string[]).join('；')}` : ' · 无额外分歧警告'}

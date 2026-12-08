@@ -101,6 +101,11 @@ def slate_from_single_modes(single_modes: Sequence[Mapping[str, Any]]) -> list[d
         cs = plays.get("correct_score") or {}
         if cs.get("available") and cs.get("selection_key") is not None:
             item["correct_score_poisson"] = {str(cs["selection_key"]): cs.get("model_prob")}
+        if row.get("lambda_home") is not None and row.get("lambda_away") is not None:
+            item["lambda_home"] = row.get("lambda_home")
+            item["lambda_away"] = row.get("lambda_away")
+        if isinstance(row.get("published"), Mapping):
+            item["published"] = row.get("published")
         ht = plays.get("htft") or {}
         if ht.get("available") and ht.get("selection_key") is not None:
             item["htft"] = {str(ht["selection_key"]): ht.get("model_prob")}
@@ -110,6 +115,44 @@ def slate_from_single_modes(single_modes: Sequence[Mapping[str, Any]]) -> list[d
             item["htft_reason"] = ht.get("reason") or "半全场无模型"
         rows.append(item)
     return rows
+
+
+def _board_score_text(view: Mapping[str, Any]) -> str:
+    cells = view.get("top_cells") or []
+    listed = "、".join(
+        f"{cell['score']} {_pct(cell.get('probability'))}" for cell in cells[:8]
+    )
+    max_cell = view.get("max_cell") or {}
+    second = view.get("second_cell") or {}
+    gap = view.get("gap_percentage_points")
+    gap_txt = "—" if gap is None else f"{float(gap):.2f} 个百分点"
+    return (
+        f"最大格 {max_cell.get('score')} {_pct(max_cell.get('probability'))}"
+        f"（次格 {second.get('score')} {_pct(second.get('probability'))}，差 {gap_txt}）"
+        f"；{listed}"
+    )
+
+
+def _board_totals_text(view: Mapping[str, Any], other: Optional[Mapping[str, Any]] = None) -> str:
+    totals = view.get("total_goals") or {}
+    buckets = totals.get("p") or {}
+    line = "/".join(_pct(buckets.get(key)) for key in ("0", "1", "2", "3", "4", "5+"))
+    bands = (
+        f"0–1 {_pct(totals.get('band_0_1'))} / 2–3 {_pct(totals.get('band_2_3'))} / "
+        f"4+ {_pct(totals.get('band_4_plus'))}"
+    )
+    text = (
+        f"P(0)…P(5+) {line}。{bands}。"
+        f"期望 {float(totals.get('expectation')):.2f}。众数 {totals.get('mode')}。"
+    )
+    if other:
+        tail = (other.get("total_goals") or {}).get("band_4_plus")
+        text += (
+            f"负二项最大格 {((other.get('max_cell') or {}).get('score'))} "
+            f"{_pct((other.get('max_cell') or {}).get('probability'))}，"
+            f"4+ {_pct(tail)}，不替换泊松。"
+        )
+    return text
 
 
 def _pct(p: Optional[float]) -> str:
@@ -248,6 +291,7 @@ def _totals_block(match: Mapping[str, Any]) -> dict[str, Any]:
         "prob_source": "poisson_grid",
         "prob_source_label": "泊松格子",
         "mark": "RESEARCH",
+        "distribution": (match.get("published") or {}).get("poisson", {}).get("total_goals"),
     }
 
 
@@ -297,13 +341,16 @@ def _score_block(match: Mapping[str, Any]) -> dict[str, Any]:
         }
         if mode[0] not in seen:
             items.append({**poisson_item, "why": "未改 λ 的泊松最大格"})
+    published = match.get("published") if isinstance(match.get("published"), Mapping) else None
     return {
-        "available": mode is not None or bool(items),
+        "available": mode is not None or bool(items) or bool(published),
         "play_type": "correct_score",
         "play_label": "比分",
         "items": items,
         "poisson_mode": poisson_item,
         "scenarios": [it for it in items if it["source"] != "poisson_grid"],
+        "published": published,
+        "max_cell_is_not_a_recommendation": True if published else None,
     }
 
 
@@ -445,10 +492,19 @@ def build_model_max_plan(
             f"{it['selection_key']} {_pct(it['model_prob'])}（{it['origin']}）"
             for it in score.get("scenarios") or []
         ) or "—"
+        published = match.get("published") if isinstance(match.get("published"), Mapping) else None
         poisson = score.get("poisson_mode")
-        poisson_txt = (
-            f"{poisson['selection_key']} {_pct(poisson['model_prob'])}（泊松格子）" if poisson else "—"
-        )
+        if published and isinstance(published.get("poisson"), Mapping):
+            poisson_txt = _board_score_text(published["poisson"])
+            tg_txt = _board_totals_text(
+                published["poisson"],
+                published.get("negative_binomial") if isinstance(published.get("negative_binomial"), Mapping) else None,
+            )
+        else:
+            poisson_txt = (
+                f"{poisson['selection_key']} {_pct(poisson['model_prob'])}（最大格）" if poisson else "—"
+            )
+            tg_txt = f"{tg['selection_label']} {_pct(tg['model_prob'])}（最大格）" if tg.get("available") else "—"
         if ox:
             ox_txt = f"{ox['selection_label']} {_pct(ox['model_prob'])} · {ox['prob_source_label']}"
             if ox["others"]:
@@ -463,7 +519,6 @@ def build_model_max_plan(
             if ht.get("available")
             else "NOT_AVAILABLE"
         )
-        tg_txt = f"{tg['selection_label']} {_pct(tg['model_prob'])}" if tg.get("available") else "—"
         best_txt = (
             f"{best['play_label']} {best['selection_label']} {_pct(best['model_prob'])}" if best else "—"
         )
@@ -519,15 +574,15 @@ def build_model_max_plan(
         "combined_model_prob": round(combined, 8) if legs else None,
         "legs": legs,
         "notes": [
-            "每场在胜平负、半全场、总进球、比分泊松众数里取模型概率最大的一项，玩法可以不同。",
+            "每场在胜平负、半全场、总进球最大格、比分最大格里取模型概率最大的一项，玩法可以不同。",
             "盘口与 SP 不参与选择，只在已选出的项上留对照。",
-            "比分情景另列，不替换泊松格子的概率。",
+            "比分输出是整张分布里概率最高的若干格。最大格不是推荐比分。负二项不替换泊松概率。",
         ],
     }
     version = plan_version or PLAN_ALGORITHM
     notes = [
         "RESEARCH：方向只取模型概率最大项。盘口与 SP 只作对照，不参与选择。",
-        "比分项列出情景候选，并标明情景或泊松格子。情景不改泊松、Elo、Dixon-Coles 的概率数字。",
+        "比分项列出整张分布里概率最高的若干格，并标明最大格和次格差几个百分点。最大格不是推荐比分。情景不改泊松概率。",
         "半全场仅在有分布且通过门禁时出现，否则 NOT_AVAILABLE，不用胜平负反推。",
         "最佳搭配是上述最大概率组合，可以跨胜平负、半全场、比分、总进球。",
     ]
