@@ -24,17 +24,19 @@ from app.domain.markets import (
 )
 from app.domain.poisson import build_dixon_coles_matrix
 from app.domain.score_output import publish as publish_score_output
-from app.domain.strength import MatchSample, build_venue_index, estimate_league_priors, expected_goals
+from app.domain.strength import MatchSample, build_prekick_index, estimate_league_priors, expected_goals
 from app.domain.upset import compute_upset_metrics
 from app.infrastructure import models as m
 
-DEFAULT_MODEL_VERSION = "poisson-dc-0.3.0"
+DEFAULT_MODEL_VERSION = "poisson-dc-0.4.0"
 DEFAULT_PARAMS = {
     "rho": -0.05,
     "kappa": 5.0,
+    # Shrinkage on pre-kickoff goals for and against. Same weight as (n*rate + k*league) / (n+k).
+    "poisson_k": 5.0,
     "max_goals": 8,
     "compute_max": 20,
-    # 主队主场、客队客场各自至少需要的历史赛果数；不足 → NO_PROBABILITY
+    # 开球前同联赛全部已赛（主客场都算）至少需要的场次；不足 → NO_PROBABILITY
     "min_venue_samples": 3,
     # 同联赛历史赛果少于此数时回退到全库先验，并记录原因
     "min_league_matches": 30,
@@ -158,22 +160,26 @@ class PredictMatch:
         league_rows = selection.pop("_rows")
         priors = estimate_league_priors([(r[0], r[1]) for r in league_rows])
         selection["league_mu"] = priors.mu
+        selection["league_home_gpg"] = priors.home_gpg
+        selection["league_away_gpg"] = priors.away_gpg
+        poisson_k = float(self.params.get("poisson_k", self.params["kappa"]))
+        selection["poisson_k"] = poisson_k
 
         home_samples = self._team_samples(match.home_team_id, feature_cutoff, league_id)
         away_samples = self._team_samples(match.away_team_id, feature_cutoff, league_id)
-        home_idx = build_venue_index(
+        home_idx = build_prekick_index(
             str(match.home_team_id),
             "home",
             home_samples,
             league_mu=priors.mu,
-            kappa=float(self.params["kappa"]),
+            poisson_k=poisson_k,
         )
-        away_idx = build_venue_index(
+        away_idx = build_prekick_index(
             str(match.away_team_id),
             "away",
             away_samples,
             league_mu=priors.mu,
-            kappa=float(self.params["kappa"]),
+            poisson_k=poisson_k,
         )
         line = match.handicap_line if match.handicap_line is not None else 0.0
 
@@ -184,8 +190,8 @@ class PredictMatch:
             own_reason = selection["reason"]
         elif home_idx.sample_size < min_venue or away_idx.sample_size < min_venue:
             own_reason = (
-                f"主队主场样本 {home_idx.sample_size}、客队客场样本 {away_idx.sample_size}，"
-                f"低于门槛 {min_venue}（仅计同联赛）；不用联赛均值冒充球队概率"
+                f"主队开球前样本 {home_idx.sample_size}、客队开球前样本 {away_idx.sample_size}，"
+                f"低于门槛 {min_venue}（同联赛主客场都计入）；不用联赛均值冒充球队概率"
             )
         if ext is not None:
             lh, la = float(ext.lambda_home), float(ext.lambda_away)
@@ -204,9 +210,14 @@ class PredictMatch:
                 match, feature_cutoff, home_idx, away_idx, selection, own_reason, notes, line
             )
         else:
-            lh, la = expected_goals(home_idx, away_idx, league_mu=priors.mu)
+            lh, la = expected_goals(
+                home_idx,
+                away_idx,
+                league_home=priors.home_gpg,
+                league_away=priors.away_gpg,
+            )
             selection["lambda_source"] = "own_model"
-            selection["lambda_reason"] = "同联赛主客场指数 + 联赛先验"
+            selection["lambda_reason"] = "同联赛主客场均 × 该队开球前攻防（poisson_k 收缩）"
 
         matrix = build_dixon_coles_matrix(
             lh,

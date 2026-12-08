@@ -35,6 +35,8 @@ class VenueIndex:
 @dataclass(frozen=True)
 class LeaguePriors:
     mu: float  # league average goals per team per match
+    home_gpg: float  # league home goals per match
+    away_gpg: float  # league away goals per match
     home_attack: float
     home_defense: float
     away_attack: float
@@ -46,6 +48,8 @@ def estimate_league_priors(samples: Sequence[tuple[int, int]]) -> LeaguePriors:
     if not samples:
         return LeaguePriors(
             mu=1.3,
+            home_gpg=1.3,
+            away_gpg=1.3,
             home_attack=1.0,
             home_defense=1.0,
             away_attack=1.0,
@@ -56,9 +60,13 @@ def estimate_league_priors(samples: Sequence[tuple[int, int]]) -> LeaguePriors:
     mu_h = sum(hg) / len(hg)
     mu_a = sum(ag) / len(ag)
     mu = (mu_h + mu_a) / 2.0
-    # Centered priors ≈ 1.0 relative to league mean
+    if mu <= 0:
+        mu, mu_h, mu_a = 1.3, 1.3, 1.3
+    # Relative attack/defense priors stay 1. Team rates are scaled by home_gpg / away_gpg.
     return LeaguePriors(
-        mu=mu if mu > 0 else 1.3,
+        mu=mu,
+        home_gpg=mu_h,
+        away_gpg=mu_a,
         home_attack=1.0,
         home_defense=1.0,
         away_attack=1.0,
@@ -121,21 +129,82 @@ def build_venue_index(
     )
 
 
+def build_prekick_index(
+    team_key: str,
+    side: VenueSide,
+    samples: Sequence[MatchSample],
+    *,
+    league_mu: float,
+    poisson_k: float = 5.0,
+    apply_smoothing: bool = True,
+) -> VenueIndex:
+    """Attack and defense from every pre-kickoff match, home and away.
+
+    Rates shrink to the league per-team mean with strength poisson_k.
+    The index is that shrunk rate divided by the mean, so 1.0 is league average.
+    ``side`` is which end of the fixture this team plays, not a venue filter.
+    """
+    if poisson_k < 0:
+        raise ValueError("poisson_k must be non-negative")
+    n = len(samples)
+    prior_att = 1.0
+    prior_def = 1.0
+    if n == 0:
+        return VenueIndex(
+            team_key=team_key,
+            venue_side=side,
+            sample_size=0,
+            attack_raw=prior_att,
+            defense_raw=prior_def,
+            attack_index=prior_att,
+            defense_index=prior_def,
+            prior_strength=poisson_k,
+            league_attack_prior=prior_att,
+            league_defense_prior=prior_def,
+        )
+    mu = league_mu if league_mu > 0 else 1.3
+    att_raw = (sum(s.team_goals for s in samples) / n) / mu
+    def_raw = (sum(s.opp_goals for s in samples) / n) / mu
+    if apply_smoothing:
+        att = bayesian_smooth(att_raw, n, prior_att, poisson_k)
+        deff = bayesian_smooth(def_raw, n, prior_def, poisson_k)
+    else:
+        att, deff = att_raw, def_raw
+    return VenueIndex(
+        team_key=team_key,
+        venue_side=side,
+        sample_size=n,
+        attack_raw=att_raw,
+        defense_raw=def_raw,
+        attack_index=att,
+        defense_index=deff,
+        prior_strength=poisson_k,
+        league_attack_prior=prior_att,
+        league_defense_prior=prior_def,
+    )
+
+
 def expected_goals(
     home_idx: VenueIndex,
     away_idx: VenueIndex,
     *,
-    league_mu: float,
+    league_home: float,
+    league_away: float,
     form_home_att: float = 1.0,
     form_home_def: float = 1.0,
     form_away_att: float = 1.0,
     form_away_def: float = 1.0,
     gamma_ctx: float = 1.0,
 ) -> tuple[float, float]:
-    """λ_h, λ_a from independent home/away indices."""
-    mu = league_mu if league_mu > 0 else 1.3
+    """λ = league home/away goals per match × shrunk pre-kickoff attack × opponent defense.
+
+    Indices are already divided by the league per-team mean, so multiplying by
+    league_home / league_away restores the match rates.
+    """
+    home_base = league_home if league_home > 0 else 1e-6
+    away_base = league_away if league_away > 0 else 1e-6
     lh = (
-        mu
+        home_base
         * home_idx.attack_index
         * away_idx.defense_index
         * form_home_att
@@ -143,7 +212,7 @@ def expected_goals(
         * gamma_ctx
     )
     la = (
-        mu
+        away_base
         * away_idx.attack_index
         * home_idx.defense_index
         * form_away_att
