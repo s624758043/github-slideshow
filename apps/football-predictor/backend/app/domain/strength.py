@@ -135,7 +135,7 @@ def build_prekick_index(
     samples: Sequence[MatchSample],
     *,
     league_mu: float,
-    poisson_k: float = 5.0,
+    poisson_k: float = 10.0,
     apply_smoothing: bool = True,
 ) -> VenueIndex:
     """Attack and defense from every pre-kickoff match, home and away.
