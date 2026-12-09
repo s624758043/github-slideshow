@@ -28,12 +28,14 @@ from app.domain.strength import MatchSample, build_prekick_index, estimate_leagu
 from app.domain.upset import compute_upset_metrics
 from app.infrastructure import models as m
 
-DEFAULT_MODEL_VERSION = "poisson-dc-0.4.0"
+DEFAULT_MODEL_VERSION = "poisson-dc-0.4.1"
 DEFAULT_PARAMS = {
     "rho": -0.05,
     "kappa": 5.0,
     # Shrinkage on pre-kickoff goals for and against. Same weight as (n*rate + k*league) / (n+k).
-    "poisson_k": 5.0,
+    # 10 is the one-step grid point that lowered log loss and raised the 0-1/2-3/4+ hit rate
+    # on historical matches the model can score. Rho and temperature stay at the previous values.
+    "poisson_k": 10.0,
     "max_goals": 8,
     "compute_max": 20,
     # 开球前同联赛全部已赛（主客场都算）至少需要的场次；不足 → NO_PROBABILITY
