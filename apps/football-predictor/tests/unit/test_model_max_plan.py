@@ -138,3 +138,63 @@ def test_jc_261207_slate_five_matches():
     assert plan["best_combo"]["combined_model_prob"] == round(
         0.430 * 0.426 * 0.434 * 0.595 * 0.535, 8
     )
+
+
+def test_jc_261214_slate_freezes_issued_monday_card():
+    """Issued JC20261214 numbers stay frozen; SP never flips direction."""
+    slate = load_model_slate(ROOT, "jc_261214")
+    assert slate["plan_version"] == "JC261214-MODEL-MAX-V0"
+    assert len(slate["matches"]) == 6
+    plan = build_model_max_plan(
+        slate["matches"],
+        plan_version=slate["plan_version"],
+        slate_id=slate["slate_id"],
+        source=slate["source"],
+    )
+    assert plan["uses_odds"] is False
+    assert plan["direction"] == "model_only"
+    legs = plan["best_combo"]["legs"]
+    assert [leg["jc_match_no"] for leg in legs] == [
+        "周一001",
+        "周一002",
+        "周一003",
+        "周一004",
+        "周一005",
+        "周一006",
+    ]
+    assert [leg["play_type"] for leg in legs] == ["1x2"] * 6
+    assert [leg["selection_key"] for leg in legs] == ["H", "H", "A", "H", "H", "H"]
+    assert [leg["prob_source"] for leg in legs] == [
+        "poisson",
+        "poisson",
+        "poisson",
+        "poisson",
+        "elo",
+        "elo",
+    ]
+    assert legs[0]["model_prob"] == 0.702
+    assert legs[1]["model_prob"] == 0.747
+    assert legs[2]["model_prob"] == 0.492
+    assert legs[3]["model_prob"] == 0.508
+    assert legs[4]["model_prob"] == 0.479
+    assert legs[5]["model_prob"] == 0.739
+
+    m3 = plan["matches"][2]
+    assert m3["plays"]["htft"]["available"] is False
+    assert m3["plays"]["htft"]["code"] == "NOT_AVAILABLE"
+    assert plan["matches"][0]["plays"]["htft"]["selection_key"] == "HH"
+    assert plan["matches"][1]["plays"]["correct_score"]["poisson_mode"]["selection_key"] == "2-0"
+
+    raw = next(r for r in slate["matches"] if r["jc_match_no"] == "周一004")
+    assert raw["handicap_line"] == 1.0
+    assert raw["handicap"]["H"] == 0.762
+    # market favorite is away; model stays home — odds must not flip
+    assert raw["sp_reference"]["1x2"]["A"] == 1.58
+    assert legs[3]["selection_key"] == "H"
+
+    assert plan["best_combo"]["combined_model_prob"] == round(
+        0.702 * 0.747 * 0.492 * 0.508 * 0.479 * 0.739, 8
+    )
+    blob = json.dumps(plan, ensure_ascii=False)
+    for banned in ("稳胆", "主推", "值得购买", "注数", "stake", "bankroll"):
+        assert banned not in blob
