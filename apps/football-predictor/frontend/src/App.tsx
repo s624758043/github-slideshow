@@ -38,7 +38,9 @@ export default function App() {
             </select>
           </label>
           <span className={`badge ${env === 'sandbox' ? 'sandbox' : 'ok'}`}>{env}</span>
-          <span className="muted mono">model: {modelVersion}</span>
+          <span className="muted mono" data-testid="model-version">
+            model: {modelVersion || '…'}
+          </span>
           <label>
             风险偏好{' '}
             <select value={riskPref} onChange={(e) => setRiskPref(e.target.value as any)}>

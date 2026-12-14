@@ -50,7 +50,7 @@ export default function TodayReportPage() {
   const [plans, setPlans] = useState<TodayPlans | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [slateName, setSlateName] = useState('jc_261207')
+  const [slateName, setSlateName] = useState('jc_261214')
   const [tab, setTab] = useState<'modes' | 'max_prob' | 'research_ev'>('max_prob')
 
   const generate = async () => {
@@ -114,7 +114,7 @@ export default function TodayReportPage() {
       {!plans && (
         <div className="empty-hint">
           <p>
-            快照填 <code>jc_261207</code> 直接出今天五场的方案版本；留空则用已导入场次。研究门没有 SP 方案时，仍走模型最大概率。
+            快照填 <code>jc_261214</code> 直接出今天六场的方案版本；留空则用已导入场次。研究门没有 SP 方案时，仍走模型最大概率。
           </p>
           <p className="muted">含胜平负、半全场、比分（情景 / 泊松格子）、总进球，以及可跨玩法的最大概率搭配。SP 只作对照。</p>
         </div>

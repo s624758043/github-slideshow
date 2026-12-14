@@ -9,6 +9,9 @@
   lambdas.csv           可选。外部冻结 λ；按编号 + 中文主客队名对齐，对不上即拒收
   league_ht_priors.csv  可选。联赛半场进球占比汇总（只含合计数）
 
+赔率来源默认跟 --source-name。一行可以另给 odds_source_name / odds_collected_at，
+用来把转载价标成「转载」而不改赛程来源。第二套胜平负放 sp2_H/D/A，来源默认「原来源:第二套」。
+
 规则：
   - fixture_verify_status 必须是 VERIFIED_SCREENSHOT / VERIFIED_OFFICIAL，且 fixture_ref 非空，否则不导入
   - 同一期同一编号出现不同对阵 → 两行都拒收（CONFLICT），需人工处理
@@ -57,7 +60,12 @@ def _utc(beijing: str) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def build(bundle: Path, collected_at: str, source_name: str) -> dict[str, list[str]]:
+def build(
+    bundle: Path,
+    collected_at: str,
+    source_name: str,
+    odds_source_name: str | None = None,
+) -> dict[str, list[str]]:
     src = bundle / "source"
     report: dict[str, list[str]] = {"imported": [], "skipped": [], "conflict": [], "lambda_rejected": []}
     rows = _read(src / "fixtures.csv")
@@ -107,6 +115,8 @@ def build(bundle: Path, collected_at: str, source_name: str) -> dict[str, list[s
                 "fixture_verify_status": r["fixture_verify_status"].upper(),
             }
         )
+        row_odds_source = r.get("odds_source_name") or odds_source_name or source_name
+        row_odds_collected = r.get("odds_collected_at") or collected_at
         for play, prefix, hline in (("1x2", "sp_", ""), ("handicap", "hc_", line)):
             for sel in ("H", "D", "A"):
                 val = r.get(f"{prefix}{sel}")
@@ -120,8 +130,28 @@ def build(bundle: Path, collected_at: str, source_name: str) -> dict[str, list[s
                         "selection_key": sel,
                         "odds_decimal": val,
                         "handicap_line": hline,
-                        "source_name": source_name,
-                        "collected_at": collected_at,
+                        "source_name": row_odds_source,
+                        "collected_at": row_odds_collected,
+                        "data_tier": "manual",
+                        "data_status": "ok",
+                    }
+                )
+        second = [r.get(f"sp2_{sel}") for sel in ("H", "D", "A")]
+        if any(second):
+            second_source = r.get("odds_source_name_2") or f"{row_odds_source}:第二套"
+            for sel, val in zip(("H", "D", "A"), second):
+                if not val:
+                    continue
+                odds.append(
+                    {
+                        "external_match_key": key,
+                        "market_type": "jc_sp",
+                        "play_type": "1x2",
+                        "selection_key": sel,
+                        "odds_decimal": val,
+                        "handicap_line": "",
+                        "source_name": second_source,
+                        "collected_at": row_odds_collected,
                         "data_tier": "manual",
                         "data_status": "ok",
                     }
@@ -169,8 +199,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("bundle", type=Path)
     ap.add_argument("--collected-at", required=True, help="SP/赛程采集时间（UTC ISO，如 2026-12-05T02:45:00Z）")
     ap.add_argument("--source-name", default="jingcai:user_screenshot")
+    ap.add_argument(
+        "--odds-source-name",
+        default=None,
+        help="赔率来源。默认与 --source-name 相同。转载价传「转载」，不写进 λ",
+    )
     args = ap.parse_args(argv)
-    rep = build(args.bundle, args.collected_at, args.source_name)
+    rep = build(args.bundle, args.collected_at, args.source_name, args.odds_source_name)
     for k, v in rep.items():
         print(f"{k}: {len(v)}")
         for line in v:

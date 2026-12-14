@@ -191,7 +191,11 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"status": "ok", "milestone": "UI"}
+        return {
+            "status": "ok",
+            "milestone": "UI",
+            "model_version": DEFAULT_MODEL_VERSION,
+        }
 
     @app.post("/api/value/{match_id}")
     def evaluate_value(match_id: int, body: ValueRequest, db: Session = Depends(get_db)) -> dict:

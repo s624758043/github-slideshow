@@ -1,0 +1,545 @@
+{
+  "slate_id": "jc_261214",
+  "plan_version": "JC261214-POISSON-DC-0.4.2",
+  "model_version": "poisson-dc-0.4.2",
+  "source": "JC20261214_V042.md",
+  "collected_at": "2026-12-14T09:24:00Z",
+  "note": "概率和 λ 摘自 poisson-dc-0.4.2 已发布数字，不是重拟合。官方盘口留空。转载价在 odds 里，标成转载，不进 λ，也不选方向。5+ 是合桶，不当作总进球众数。",
+  "matches": [
+    {
+      "jc_match_no": "周一001",
+      "home_team": "福伦丹",
+      "away_team": "FC埃因霍温",
+      "league": "荷乙",
+      "kickoff_at": "2026-12-14T19:00:00Z",
+      "kickoff_beijing": "12-15 03:00",
+      "lambda_home": 2.95,
+      "lambda_away": 1.22,
+      "model_sources": {
+        "elo": {
+          "H": 0.497,
+          "D": 0.238,
+          "A": 0.265
+        },
+        "poisson": {
+          "H": 0.724,
+          "D": 0.147,
+          "A": 0.129
+        },
+        "dixon_coles": {
+          "H": 0.721,
+          "D": 0.152,
+          "A": 0.126
+        }
+      },
+      "total_goals": {
+        "0": 0.015,
+        "1": 0.064,
+        "2": 0.134,
+        "3": 0.187,
+        "4": 0.195
+      },
+      "correct_score_poisson": {
+        "2-1": 0.0821,
+        "3-1": 0.0806
+      },
+      "published": {
+        "poisson": {
+          "top_cells": [
+            {
+              "score": "2-1",
+              "probability": 0.0821
+            },
+            {
+              "score": "3-1",
+              "probability": 0.0806
+            }
+          ],
+          "max_cell": {
+            "score": "2-1",
+            "probability": 0.0821
+          },
+          "second_cell": {
+            "score": "3-1",
+            "probability": 0.0806
+          },
+          "gap_percentage_points": 0.15,
+          "total_goals": {
+            "p": {
+              "0": 0.015,
+              "1": 0.064,
+              "2": 0.134,
+              "3": 0.187,
+              "4": 0.195,
+              "5+": 0.404
+            },
+            "band_0_1": 0.08,
+            "band_2_3": 0.321,
+            "band_4_plus": 0.599,
+            "expectation": 4.17,
+            "mode": 4
+          }
+        }
+      },
+      "htft_status": "OK",
+      "htft": {
+        "HH": 0.486,
+        "HD": 0.044,
+        "HA": 0.018,
+        "DH": 0.182,
+        "DD": 0.077,
+        "DA": 0.045,
+        "AH": 0.051,
+        "AD": 0.037,
+        "AA": 0.062
+      }
+    },
+    {
+      "jc_match_no": "周一002",
+      "home_team": "尤文图斯",
+      "away_team": "蒙扎",
+      "league": "意甲",
+      "kickoff_at": "2026-12-14T19:45:00Z",
+      "kickoff_beijing": "12-15 03:45",
+      "lambda_home": 2.56,
+      "lambda_away": 0.75,
+      "model_sources": {
+        "elo": {
+          "H": 0.683,
+          "D": 0.185,
+          "A": 0.132
+        },
+        "poisson": {
+          "H": 0.765,
+          "D": 0.148,
+          "A": 0.087
+        },
+        "dixon_coles": {
+          "H": 0.762,
+          "D": 0.155,
+          "A": 0.083
+        }
+      },
+      "total_goals": {
+        "0": 0.036,
+        "1": 0.121,
+        "2": 0.2,
+        "3": 0.221,
+        "4": 0.183
+      },
+      "correct_score_poisson": {
+        "2-0": 0.1196,
+        "3-0": 0.1022
+      },
+      "published": {
+        "poisson": {
+          "top_cells": [
+            {
+              "score": "2-0",
+              "probability": 0.1196
+            },
+            {
+              "score": "3-0",
+              "probability": 0.1022
+            }
+          ],
+          "max_cell": {
+            "score": "2-0",
+            "probability": 0.1196
+          },
+          "second_cell": {
+            "score": "3-0",
+            "probability": 0.1022
+          },
+          "gap_percentage_points": 1.74,
+          "total_goals": {
+            "p": {
+              "0": 0.036,
+              "1": 0.121,
+              "2": 0.2,
+              "3": 0.221,
+              "4": 0.183,
+              "5+": 0.24
+            },
+            "band_0_1": 0.157,
+            "band_2_3": 0.421,
+            "band_4_plus": 0.422,
+            "expectation": 3.31,
+            "mode": 3
+          }
+        }
+      },
+      "htft_status": "OK",
+      "htft": {
+        "HH": 0.51,
+        "HD": 0.035,
+        "HA": 0.009,
+        "DH": 0.214,
+        "DD": 0.093,
+        "DA": 0.035,
+        "AH": 0.036,
+        "AD": 0.029,
+        "AA": 0.039
+      }
+    },
+    {
+      "jc_match_no": "周一003",
+      "home_team": "索肖",
+      "away_team": "蒙彼利埃",
+      "league": "法乙",
+      "kickoff_at": "2026-12-14T19:45:00Z",
+      "kickoff_beijing": "12-15 03:45",
+      "lambda_home": 0.78,
+      "lambda_away": 1.37,
+      "model_sources": {
+        "elo": {
+          "H": 0.352,
+          "D": 0.274,
+          "A": 0.374
+        },
+        "poisson": {
+          "H": 0.214,
+          "D": 0.278,
+          "A": 0.508
+        },
+        "dixon_coles": {
+          "H": 0.207,
+          "D": 0.291,
+          "A": 0.502
+        }
+      },
+      "total_goals": {
+        "0": 0.116,
+        "1": 0.25,
+        "2": 0.269,
+        "3": 0.193,
+        "4": 0.104
+      },
+      "correct_score_poisson": {
+        "0-1": 0.1592,
+        "1-1": 0.1245
+      },
+      "published": {
+        "poisson": {
+          "top_cells": [
+            {
+              "score": "0-1",
+              "probability": 0.1592
+            },
+            {
+              "score": "1-1",
+              "probability": 0.1245
+            },
+            {
+              "score": "0-3",
+              "probability": 0.0499
+            }
+          ],
+          "max_cell": {
+            "score": "0-1",
+            "probability": 0.1592
+          },
+          "second_cell": {
+            "score": "1-1",
+            "probability": 0.1245
+          },
+          "gap_percentage_points": 3.47,
+          "total_goals": {
+            "p": {
+              "0": 0.116,
+              "1": 0.25,
+              "2": 0.269,
+              "3": 0.193,
+              "4": 0.104,
+              "5+": 0.068
+            },
+            "band_0_1": 0.366,
+            "band_2_3": 0.462,
+            "band_4_plus": 0.172,
+            "expectation": 2.15,
+            "mode": 2
+          }
+        }
+      },
+      "htft_status": "NOT_AVAILABLE",
+      "htft_reason": "同联赛半场样本 1，低于 30，没有半全场概率",
+      "htft": {}
+    },
+    {
+      "jc_match_no": "周一004",
+      "home_team": "赫尔城",
+      "away_team": "热刺",
+      "league": "英超",
+      "kickoff_at": "2026-12-14T20:00:00Z",
+      "kickoff_beijing": "12-15 04:00",
+      "lambda_home": 1.58,
+      "lambda_away": 0.98,
+      "model_sources": {
+        "elo": {
+          "H": 0.467,
+          "D": 0.282,
+          "A": 0.251
+        },
+        "poisson": {
+          "H": 0.513,
+          "D": 0.252,
+          "A": 0.235
+        },
+        "dixon_coles": {
+          "H": 0.507,
+          "D": 0.264,
+          "A": 0.229
+        }
+      },
+      "total_goals": {
+        "0": 0.077,
+        "1": 0.198,
+        "2": 0.253,
+        "3": 0.216,
+        "4": 0.138
+      },
+      "correct_score_poisson": {
+        "1-0": 0.1221,
+        "1-1": 0.1197
+      },
+      "published": {
+        "poisson": {
+          "top_cells": [
+            {
+              "score": "1-0",
+              "probability": 0.1221
+            },
+            {
+              "score": "1-1",
+              "probability": 0.1197
+            },
+            {
+              "score": "3-0",
+              "probability": 0.0507
+            }
+          ],
+          "max_cell": {
+            "score": "1-0",
+            "probability": 0.1221
+          },
+          "second_cell": {
+            "score": "1-1",
+            "probability": 0.1197
+          },
+          "gap_percentage_points": 0.24,
+          "total_goals": {
+            "p": {
+              "0": 0.077,
+              "1": 0.198,
+              "2": 0.253,
+              "3": 0.216,
+              "4": 0.138,
+              "5+": 0.117
+            },
+            "band_0_1": 0.275,
+            "band_2_3": 0.469,
+            "band_4_plus": 0.255,
+            "expectation": 2.56,
+            "mode": 2
+          }
+        }
+      },
+      "htft_status": "OK",
+      "htft": {
+        "HH": 0.296,
+        "HD": 0.051,
+        "HA": 0.018,
+        "DH": 0.18,
+        "DD": 0.167,
+        "DA": 0.093,
+        "AH": 0.03,
+        "AD": 0.048,
+        "AA": 0.117
+      }
+    },
+    {
+      "jc_match_no": "周一005",
+      "home_team": "西班牙人",
+      "away_team": "塞尔塔",
+      "league": "西甲",
+      "kickoff_at": "2026-12-14T20:00:00Z",
+      "kickoff_beijing": "12-15 04:00",
+      "lambda_home": 1.22,
+      "lambda_away": 1.12,
+      "model_sources": {
+        "elo": {
+          "H": 0.479,
+          "D": 0.25,
+          "A": 0.271
+        },
+        "poisson": {
+          "H": 0.385,
+          "D": 0.28,
+          "A": 0.335
+        },
+        "dixon_coles": {
+          "H": 0.379,
+          "D": 0.293,
+          "A": 0.328
+        }
+      },
+      "total_goals": {
+        "0": 0.096,
+        "1": 0.225,
+        "2": 0.264,
+        "3": 0.206,
+        "4": 0.121
+      },
+      "correct_score_poisson": {
+        "1-1": 0.1315,
+        "1-0": 0.1173
+      },
+      "published": {
+        "poisson": {
+          "top_cells": [
+            {
+              "score": "1-1",
+              "probability": 0.1315
+            },
+            {
+              "score": "1-0",
+              "probability": 0.1173
+            },
+            {
+              "score": "2-2",
+              "probability": 0.0451
+            }
+          ],
+          "max_cell": {
+            "score": "1-1",
+            "probability": 0.1315
+          },
+          "second_cell": {
+            "score": "1-0",
+            "probability": 0.1173
+          },
+          "gap_percentage_points": 1.42,
+          "total_goals": {
+            "p": {
+              "0": 0.096,
+              "1": 0.225,
+              "2": 0.264,
+              "3": 0.206,
+              "4": 0.121,
+              "5+": 0.089
+            },
+            "band_0_1": 0.321,
+            "band_2_3": 0.47,
+            "band_4_plus": 0.21,
+            "expectation": 2.35,
+            "mode": 2
+          }
+        }
+      },
+      "htft_status": "OK",
+      "htft": {
+        "HH": 0.206,
+        "HD": 0.052,
+        "HA": 0.021,
+        "DH": 0.148,
+        "DD": 0.191,
+        "DA": 0.131,
+        "AH": 0.024,
+        "AD": 0.051,
+        "AA": 0.174
+      }
+    },
+    {
+      "jc_match_no": "周一006",
+      "home_team": "本菲卡",
+      "away_team": "布拉加",
+      "league": "葡超",
+      "kickoff_at": "2026-12-14T20:15:00Z",
+      "kickoff_beijing": "12-15 04:15",
+      "lambda_home": 1.94,
+      "lambda_away": 0.97,
+      "model_sources": {
+        "elo": {
+          "H": 0.739,
+          "D": 0.188,
+          "A": 0.073
+        },
+        "poisson": {
+          "H": 0.599,
+          "D": 0.217,
+          "A": 0.184
+        },
+        "dixon_coles": {
+          "H": 0.594,
+          "D": 0.227,
+          "A": 0.179
+        }
+      },
+      "total_goals": {
+        "0": 0.054,
+        "1": 0.158,
+        "2": 0.231,
+        "3": 0.224,
+        "4": 0.163
+      },
+      "correct_score_poisson": {
+        "1-0": 0.1054,
+        "1-1": 0.1026
+      },
+      "published": {
+        "poisson": {
+          "top_cells": [
+            {
+              "score": "1-0",
+              "probability": 0.1054
+            },
+            {
+              "score": "1-1",
+              "probability": 0.1026
+            },
+            {
+              "score": "3-0",
+              "probability": 0.066
+            }
+          ],
+          "max_cell": {
+            "score": "1-0",
+            "probability": 0.1054
+          },
+          "second_cell": {
+            "score": "1-1",
+            "probability": 0.1026
+          },
+          "gap_percentage_points": 0.28,
+          "total_goals": {
+            "p": {
+              "0": 0.054,
+              "1": 0.158,
+              "2": 0.231,
+              "3": 0.224,
+              "4": 0.163,
+              "5+": 0.17
+            },
+            "band_0_1": 0.213,
+            "band_2_3": 0.454,
+            "band_4_plus": 0.333,
+            "expectation": 2.91,
+            "mode": 2
+          }
+        }
+      },
+      "htft_status": "OK",
+      "htft": {
+        "HH": 0.362,
+        "HD": 0.049,
+        "HA": 0.017,
+        "DH": 0.194,
+        "DD": 0.137,
+        "DA": 0.072,
+        "AH": 0.036,
+        "AD": 0.044,
+        "AA": 0.089
+      }
+    }
+  ]
+}

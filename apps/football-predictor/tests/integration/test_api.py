@@ -24,7 +24,9 @@ def client(tmp_path: Path):
 def test_health(client: TestClient) -> None:
     r = client.get("/api/health")
     assert r.status_code == 200
-    assert r.json()["milestone"] == "UI"
+    body = r.json()
+    assert body["milestone"] == "UI"
+    assert body["model_version"] == "poisson-dc-0.4.2"
 
 
 def test_import_and_quality(client: TestClient, fixtures_complete: Path) -> None:

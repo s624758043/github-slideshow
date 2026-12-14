@@ -31,9 +31,10 @@ export default function MatchesPage() {
         const live = b.filter((x) => x.tier === 'live')
         setBundles(live)
         if (live.length) {
-          const preferred =
-            live.find((x) => x.name === FALLBACK_LIVE_BUNDLE) || live[live.length - 1]
-          setBundleName(preferred.name)
+          const withMatches = live.filter((x) => x.has_matches !== false)
+          const pool = withMatches.length ? withMatches : live
+          const preferred = [...pool].sort((a, b) => a.name.localeCompare(b.name)).at(-1)
+          setBundleName(preferred?.name || FALLBACK_LIVE_BUNDLE)
         } else {
           setBundleName(FALLBACK_LIVE_BUNDLE)
         }
@@ -120,7 +121,7 @@ export default function MatchesPage() {
           <div className="import-kicker">第一步 · 必做</div>
           <strong>导入赛日包</strong>
           <span className="muted">
-            live 空列表时先导入 <span className="mono">jc_261205</span>（周六 16 场，截图已核验）。导入成功后列表自动刷新。
+            下拉默认是最新的 live 赛日包。导入成功后列表自动刷新。
           </span>
         </div>
         <div className="import-strip-actions">
@@ -230,7 +231,7 @@ export default function MatchesPage() {
           <div className="empty empty-cta">
             <p className="empty-title">还没有比赛数据</p>
             <p>
-              请先在上方导入赛日包 <strong className="mono">jc_261205</strong>，再查看列表与研究用串关。
+              请先在上方导入下拉里的赛日包，再查看列表与研究用串关。
             </p>
             <p className="muted">不会自动填充演示场次；sandbox 可用「加载 sandbox 夹具」。</p>
             <button className="primary import-cta" onClick={() => void importSelected()} disabled={importing}>

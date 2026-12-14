@@ -179,6 +179,8 @@ class ImportService:
                 odd_filters.append(m.Odds.handicap_line.is_(None))
             else:
                 odd_filters.append(m.Odds.handicap_line == odd.handicap_line)
+            # Same selection from another source stays; a reprint set must not overwrite another.
+            odd_filters.append(m.Odds.source_name == odd.provenance.source_name)
             existing_odd = self.session.scalar(select(m.Odds).where(*odd_filters))
             if existing_odd is None:
                 self.session.add(

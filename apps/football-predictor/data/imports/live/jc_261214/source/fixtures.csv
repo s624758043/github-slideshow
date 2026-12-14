@@ -1,0 +1,7 @@
+issue,jc_match_no,league_code,league_cn,kickoff_beijing,home_team_key,away_team_key,home_cn,away_cn,handicap_line,sp_H,sp_D,sp_A,hc_H,hc_D,hc_A,fixture_verify_status,fixture_ref,odds_source_name,odds_collected_at,sp2_H,sp2_D,sp2_A,odds_source_name_2
+261214,周一001,荷乙,Eerste Divisie,2026-12-15 03:00,FC Volendam,FC Eindhoven,福伦丹,FC埃因霍温,,,,,,,,VERIFIED_SCREENSHOT,JC20261214_V042.md#poisson-dc-0.4.2,,,,,,
+261214,周一002,意甲,Serie A,2026-12-15 03:45,Juventus,Monza,尤文图斯,蒙扎,-1,1.24,4.80,8.00,1.86,3.65,3.05,VERIFIED_SCREENSHOT,JC20261214_V042.md#poisson-dc-0.4.2,转载,2026-12-14T02:45:00Z,,,
+261214,周一003,法乙,Ligue 2,2026-12-15 03:45,FC Sochaux-Montbéliard,Montpellier Hérault SC,索肖,蒙彼利埃,+1,3.60,3.20,1.82,1.73,3.40,3.75,VERIFIED_SCREENSHOT,JC20261214_V042.md#poisson-dc-0.4.2,转载,2026-12-14T02:45:00Z,,,
+261214,周一004,英超,Premier League,2026-12-15 04:00,Hull,Spurs,赫尔城,热刺,+1,4.52,3.50,1.58,2.00,3.25,3.01,VERIFIED_SCREENSHOT,JC20261214_V042.md#poisson-dc-0.4.2,转载,2026-12-14T02:45:00Z,,,
+261214,周一005,西甲,La Liga,2026-12-15 04:00,RCD Espanyol de Barcelona,Celta,西班牙人,塞尔塔,+1,2.52,2.95,2.48,1.37,4.12,6.00,VERIFIED_SCREENSHOT,JC20261214_V042.md#poisson-dc-0.4.2,转载,2026-12-14T02:45:00Z,2.49,2.90,2.55,转载:第二套
+261214,周一006,葡超,Primeira Liga,2026-12-15 04:15,SL Benfica,SC Braga,本菲卡,布拉加,-1,1.30,4.55,6.70,2.00,3.55,2.80,VERIFIED_SCREENSHOT,JC20261214_V042.md#poisson-dc-0.4.2,转载,2026-12-14T02:45:00Z,,,
