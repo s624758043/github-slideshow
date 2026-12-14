@@ -184,6 +184,11 @@ def build_prekick_index(
     )
 
 
+# Minimum of mean log loss over every eligible historical match.
+# 0 leaves the attack × defense product unchanged.
+ATTACK_CONTRAST = 0.093
+
+
 def expected_goals(
     home_idx: VenueIndex,
     away_idx: VenueIndex,
@@ -195,11 +200,13 @@ def expected_goals(
     form_away_att: float = 1.0,
     form_away_def: float = 1.0,
     gamma_ctx: float = 1.0,
+    attack_contrast: float = ATTACK_CONTRAST,
 ) -> tuple[float, float]:
     """λ = league home/away goals per match × shrunk pre-kickoff attack × opponent defense.
 
     Indices are already divided by the league per-team mean, so multiplying by
-    league_home / league_away restores the match rates.
+    league_home / league_away restores the match rates. Home λ is then multiplied
+    by (home attack / away attack) ** attack_contrast, and away λ by the inverse.
     """
     home_base = league_home if league_home > 0 else 1e-6
     away_base = league_away if league_away > 0 else 1e-6
@@ -219,4 +226,10 @@ def expected_goals(
         * form_home_def
         * gamma_ctx
     )
+    att_home = home_idx.attack_index
+    att_away = away_idx.attack_index
+    if attack_contrast != 0.0 and att_home > 0.0 and att_away > 0.0:
+        factor = (att_home / att_away) ** attack_contrast
+        lh *= factor
+        la /= factor
     return max(lh, 1e-6), max(la, 1e-6)

@@ -24,11 +24,17 @@ from app.domain.markets import (
 )
 from app.domain.poisson import build_dixon_coles_matrix
 from app.domain.score_output import publish as publish_score_output
-from app.domain.strength import MatchSample, build_prekick_index, estimate_league_priors, expected_goals
+from app.domain.strength import (
+    ATTACK_CONTRAST,
+    MatchSample,
+    build_prekick_index,
+    estimate_league_priors,
+    expected_goals,
+)
 from app.domain.upset import compute_upset_metrics
 from app.infrastructure import models as m
 
-DEFAULT_MODEL_VERSION = "poisson-dc-0.4.1"
+DEFAULT_MODEL_VERSION = "poisson-dc-0.4.2"
 DEFAULT_PARAMS = {
     "rho": -0.05,
     "kappa": 5.0,
@@ -36,6 +42,10 @@ DEFAULT_PARAMS = {
     # 10 is the one-step grid point that lowered log loss and raised the 0-1/2-3/4+ hit rate
     # on historical matches the model can score. Rho and temperature stay at the previous values.
     "poisson_k": 10.0,
+    # After the attack × defense product, multiply home λ by (home attack / away attack) ** ε
+    # and away λ by the inverse. 0.093 is the full-eligible minimum. On the 19964-match gate
+    # it lowers log loss by more than two standard errors and does not cut the 0-1/2-3/4+ hits.
+    "attack_contrast": ATTACK_CONTRAST,
     "max_goals": 8,
     "compute_max": 20,
     # 开球前同联赛全部已赛（主客场都算）至少需要的场次；不足 → NO_PROBABILITY
@@ -212,14 +222,20 @@ class PredictMatch:
                 match, feature_cutoff, home_idx, away_idx, selection, own_reason, notes, line
             )
         else:
+            contrast = float(self.params["attack_contrast"])
             lh, la = expected_goals(
                 home_idx,
                 away_idx,
                 league_home=priors.home_gpg,
                 league_away=priors.away_gpg,
+                attack_contrast=contrast,
             )
             selection["lambda_source"] = "own_model"
-            selection["lambda_reason"] = "同联赛主客场均 × 该队开球前攻防（poisson_k 收缩）"
+            selection["attack_contrast"] = contrast
+            selection["lambda_reason"] = (
+                "同联赛主客场均 × 该队开球前攻防（poisson_k 收缩），"
+                f"再乘攻强对比 (主攻/客攻)^{contrast:.3f}"
+            )
 
         matrix = build_dixon_coles_matrix(
             lh,
