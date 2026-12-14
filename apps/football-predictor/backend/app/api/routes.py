@@ -5,9 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
+
+from app.api.identity_gate import path_inside_data, relative_data_path, require_viewer
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -160,11 +162,24 @@ def create_app(
     )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_origins=["http://127.0.0.1:8000", "http://127.0.0.1:5173"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["content-type"],
     )
+
+    @app.middleware("http")
+    async def viewer_gate(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api") and path != "/api/health" and request.method != "OPTIONS":
+            try:
+                require_viewer(request)
+            except HTTPException as exc:
+                return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        response = await call_next(request)
+        if path.startswith("/api"):
+            response.headers["cache-control"] = "private, no-store"
+        return response
     app.state.session_factory = session_factory
 
     def get_db() -> Session:
@@ -286,7 +301,7 @@ def create_app(
                     {
                         "name": d.name,
                         "tier": tier,
-                        "path": str(d),
+                        "path": f"{tier}/{d.name}",
                         "has_matches": (d / "matches.csv").is_file(),
                     }
                 )
@@ -321,7 +336,7 @@ def create_app(
             "force_tier": force_tier.value,
             "name": name,
             "tier": body.tier,
-            "path": str(path),
+            "path": relative_data_path(path),
             "result": result.__dict__,
             "adapter_health": adapter.health().__dict__,
         }
@@ -347,16 +362,19 @@ def create_app(
         if not bundle.is_dir():
             raise HTTPException(status_code=404, detail=f"bundle not found: {body.tier}/{name}")
 
-        ocr_dir = Path(body.ocr_dir) if body.ocr_dir else (bundle / "source" / "sp_import")
+        ocr_dir = path_inside_data(Path(body.ocr_dir)) if body.ocr_dir else (bundle / "source" / "sp_import")
+        ocr_dir = path_inside_data(ocr_dir)
+        if bundle not in ocr_dir.parents and ocr_dir != bundle:
+            raise HTTPException(status_code=400, detail="ocr dir must stay inside the bundle")
         if not ocr_dir.is_dir():
-            raise HTTPException(status_code=404, detail=f"ocr dir not found: {ocr_dir}")
+            raise HTTPException(status_code=404, detail="ocr dir not found")
         legs = []
         loaded = []
         for p in sorted(ocr_dir.glob("ocr_*.json")):
             doc = json.loads(p.read_text(encoding="utf-8"))
             play = doc.get("play_type") or p.stem.replace("ocr_", "")
             legs.extend(legs_from_ocr_doc(doc, play_type=play, source_file=p.name))
-            loaded.append(str(p))
+            loaded.append(p.name)
         if not legs:
             raise HTTPException(status_code=400, detail="no OCR SP legs found")
 
@@ -365,10 +383,10 @@ def create_app(
             bundle, report, {"api": True, "loaded": loaded, "dry_run": body.dry_run}
         )
         out: dict = {
-            "bundle": str(bundle),
+            "bundle": relative_data_path(bundle),
             "loaded": loaded,
             "report": report.as_dict(),
-            "report_path": str(report_path),
+            "report_path": relative_data_path(report_path) if report_path else None,
             "dry_run": body.dry_run,
         }
         if body.then_import_bundle and not body.dry_run:
@@ -443,7 +461,7 @@ def create_app(
 
     @app.post("/api/import/bundle")
     def import_bundle(body: ImportRequest, db: Session = Depends(get_db)) -> dict:
-        path = Path(body.path)
+        path = path_inside_data(Path(body.path))
         if not path.is_dir():
             raise HTTPException(status_code=400, detail="path is not a directory")
         sandbox = body.sandbox or is_sandbox_path(path)
@@ -487,7 +505,7 @@ def create_app(
         root = app_root / "data" / "fixtures" / "tests" / "complete"
         demo = app_root / "data" / "imports" / "sandbox" / "demo_matchday"
         if not root.is_dir():
-            raise HTTPException(status_code=500, detail=f"fixture missing: {root}")
+            raise HTTPException(status_code=500, detail="fixture missing")
         # Drop prior simulated child rows so repeated UI bootstrap stays idempotent.
         from sqlalchemy import delete
 
@@ -507,7 +525,7 @@ def create_app(
         return {
             "sandbox": True,
             "force_tier": DataTier.SIMULATED.value,
-            "path": str(root),
+            "path": relative_data_path(root),
             "result": result.__dict__,
             "note": "演示数据，非分析结论 / 不可作为官方校准",
         }
