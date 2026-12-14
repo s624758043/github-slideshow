@@ -66,7 +66,7 @@ export const api = {
     req<any>('/api/import/bundle', { method: 'POST', body: JSON.stringify({ path }) }),
   importNamed: (name: string, tier: 'live' | 'sandbox' = 'live') =>
     req<any>('/api/import/named', { method: 'POST', body: JSON.stringify({ name, tier }) }),
-  health: () => req<{ status: string; milestone: string }>('/api/health'),
+  health: () => req<{ status: string; milestone: string; model_version?: string }>('/api/health'),
   matches: (includeSimulated: boolean) =>
     req<MatchRow[]>(`/api/matches?include_simulated=${includeSimulated}`),
   match: (id: number) => req<any>(`/api/matches/${id}`),

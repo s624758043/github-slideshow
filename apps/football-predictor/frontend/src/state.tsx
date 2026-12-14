@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { ParlayLeg } from './api'
+import { api, type ParlayLeg } from './api'
 
 export type EnvMode = 'live' | 'sandbox'
 export type RiskPref = '稳健' | '平衡' | '适度激进' | '高赔率博冷'
@@ -31,7 +31,19 @@ const AppCtx = createContext<Ctx | null>(null)
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [env, setEnv] = useState<EnvMode>('live')
-  const [modelVersion, setModelVersion] = useState('poisson-dc-0.3.0')
+  const [modelVersion, setModelVersion] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .health()
+      .then((h) => {
+        if (!cancelled && h.model_version) setModelVersion(h.model_version)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const [riskPref, setRiskPref] = useState<RiskPref>('平衡')
   const [bankroll, setBankroll] = useState(10000)
   const [reserve, setReserve] = useState(2000)
