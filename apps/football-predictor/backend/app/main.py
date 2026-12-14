@@ -18,7 +18,9 @@ if (_DIST / "index.html").is_file():
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
-        target = _DIST / path
-        if path and target.is_file() and _DIST in target.resolve().parents:
+        if path.startswith("data") or ".." in path.split("/"):
+            return FileResponse(_DIST / "index.html")
+        target = (_DIST / path).resolve()
+        if path and target.is_file() and _DIST.resolve() in target.parents:
             return FileResponse(target)
         return FileResponse(_DIST / "index.html")
