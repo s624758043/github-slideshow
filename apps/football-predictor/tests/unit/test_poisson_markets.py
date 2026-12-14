@@ -8,6 +8,7 @@ from pathlib import Path
 from app.domain.markets import one_x_two_from_matrix, score_probs, total_goals_probs
 from app.domain.poisson import build_dixon_coles_matrix
 from app.domain.strength import (
+    ATTACK_CONTRAST,
     MatchSample,
     bayesian_smooth,
     build_prekick_index,
@@ -87,3 +88,21 @@ def test_prekick_rates_use_both_venues_and_league_means() -> None:
     )
     assert short.sample_size == 2
     assert short.attack_index < long.attack_index
+
+
+def test_attack_contrast_tilts_the_stronger_attack() -> None:
+    strong = [MatchSample(3, 0, "home")] * 40
+    weak = [MatchSample(0, 2, "home")] * 40
+    home = build_prekick_index("h", "home", strong, league_mu=1.5, poisson_k=10.0)
+    away = build_prekick_index("a", "away", weak, league_mu=1.5, poisson_k=10.0)
+    assert home.attack_index > away.attack_index
+    plain_h, plain_a = expected_goals(
+        home, away, league_home=1.6, league_away=1.2, attack_contrast=0.0
+    )
+    tilted_h, tilted_a = expected_goals(home, away, league_home=1.6, league_away=1.2)
+    factor = (home.attack_index / away.attack_index) ** ATTACK_CONTRAST
+    assert ATTACK_CONTRAST == 0.093
+    assert tilted_h > plain_h
+    assert tilted_a < plain_a
+    assert abs(tilted_h - plain_h * factor) < 1e-12
+    assert abs(tilted_a - plain_a / factor) < 1e-12
