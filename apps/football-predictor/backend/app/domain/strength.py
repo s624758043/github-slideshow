@@ -17,6 +17,8 @@ class MatchSample:
     team_goals: int
     opp_goals: int
     venue: VenueSide
+    # Calendar day YYYY-MM-DD. Absent on the match-count path.
+    match_date: str | None = None
 
 
 @dataclass(frozen=True)
@@ -44,22 +46,42 @@ class LeaguePriors:
     away_defense: float
 
 
-def estimate_league_priors(samples: Sequence[tuple[int, int]]) -> LeaguePriors:
-    """samples: list of (home_goals, away_goals) across league."""
+def _empty_league_priors() -> LeaguePriors:
+    return LeaguePriors(
+        mu=1.3,
+        home_gpg=1.3,
+        away_gpg=1.3,
+        home_attack=1.0,
+        home_defense=1.0,
+        away_attack=1.0,
+        away_defense=1.0,
+    )
+
+
+def estimate_league_priors(
+    samples: Sequence[tuple[int, int]],
+    weights: Sequence[float] | None = None,
+) -> LeaguePriors:
+    """samples: list of (home_goals, away_goals) across league.
+
+    ``weights`` lines up with ``samples``. Omit it for an equal weight on every
+    match. A weight sum of 0 uses the same 1.3 / 1.3 fallback as an empty list.
+    """
     if not samples:
-        return LeaguePriors(
-            mu=1.3,
-            home_gpg=1.3,
-            away_gpg=1.3,
-            home_attack=1.0,
-            home_defense=1.0,
-            away_attack=1.0,
-            away_defense=1.0,
-        )
-    hg = [h for h, _ in samples]
-    ag = [a for _, a in samples]
-    mu_h = sum(hg) / len(hg)
-    mu_a = sum(ag) / len(ag)
+        return _empty_league_priors()
+    if weights is None:
+        hg = [h for h, _ in samples]
+        ag = [a for _, a in samples]
+        mu_h = sum(hg) / len(hg)
+        mu_a = sum(ag) / len(ag)
+    else:
+        if len(weights) != len(samples):
+            raise ValueError("weights must line up with samples")
+        weight_sum = math.fsum(weights)
+        if weight_sum <= 0.0:
+            return _empty_league_priors()
+        mu_h = math.fsum(w * h for w, (h, _) in zip(weights, samples)) / weight_sum
+        mu_a = math.fsum(w * a for w, (_, a) in zip(weights, samples)) / weight_sum
     mu = (mu_h + mu_a) / 2.0
     if mu <= 0:
         mu, mu_h, mu_a = 1.3, 1.3, 1.3
@@ -256,3 +278,108 @@ def expected_goals(
         lh *= factor
         la /= factor
     return max(lh, 1e-6), max(la, 1e-6)
+
+
+# poisson-dc-0.4.4. Last three season labels, weighted by calendar days.
+# The match-count half-life above is not applied on this path.
+DAY_DECAY_HALF_LIFE = 270.0
+SEASON_WINDOW = 3
+
+
+def day_decay_weight(days: int, half_life_days: float = DAY_DECAY_HALF_LIFE) -> float:
+    """Weight of a match finished ``days`` calendar days earlier: 2**(-days/H)."""
+    if days < 1:
+        raise ValueError("days must be at least 1")
+    if half_life_days <= 0.0:
+        raise ValueError("half_life_days must be positive")
+    return 2.0 ** (-days / float(half_life_days))
+
+
+def canonical_season_name(league_code: str, season_name: str) -> str:
+    """K League 1's single 2026/27 row stays inside the 2026 season."""
+    if league_code == "K League 1" and season_name == "2026/27":
+        return "2026"
+    return season_name
+
+
+def open_seasons(
+    season_first_dates: Sequence[tuple[str, str]],
+    match_date: str,
+    n_seasons: int = SEASON_WINDOW,
+) -> tuple[str, ...]:
+    """Season names that have started by ``match_date``, oldest first, last ``n``.
+
+    ``season_first_dates`` is ``(name, earliest YYYY-MM-DD)``. A name whose
+    earliest date is after ``match_date`` has not started. Names are already
+    canonical. The returned names are the only ones with non-zero weight.
+    """
+    if n_seasons < 1:
+        raise ValueError("n_seasons must be positive")
+    earliest: dict[str, str] = {}
+    for name, first in season_first_dates:
+        if name not in earliest or first < earliest[name]:
+            earliest[name] = first
+    started = sorted(
+        ((name, first) for name, first in earliest.items() if first <= match_date),
+        key=lambda item: (item[1], item[0]),
+    )
+    names = [name for name, _first in started]
+    return tuple(names[-n_seasons:])
+
+
+def build_weighted_prekick_index(
+    team_key: str,
+    side: VenueSide,
+    samples: Sequence[MatchSample],
+    weights: Sequence[float],
+    *,
+    league_mu: float,
+    poisson_k: float = 10.0,
+) -> VenueIndex:
+    """Attack and defense from caller-supplied weights. No match-count decay.
+
+    A weight sum of 0, including an empty window, leaves both indices at 1.
+    ``sample_size`` stays the match count.
+    """
+    if poisson_k < 0:
+        raise ValueError("poisson_k must be non-negative")
+    if len(weights) != len(samples):
+        raise ValueError("weights must line up with samples")
+    n = len(samples)
+    prior_att = 1.0
+    prior_def = 1.0
+    weight_sum = math.fsum(weights) if n else 0.0
+    if n == 0 or weight_sum <= 0.0:
+        return VenueIndex(
+            team_key=team_key,
+            venue_side=side,
+            sample_size=n,
+            attack_raw=prior_att,
+            defense_raw=prior_def,
+            attack_index=prior_att,
+            defense_index=prior_def,
+            prior_strength=poisson_k,
+            league_attack_prior=prior_att,
+            league_defense_prior=prior_def,
+        )
+    if any(w < 0.0 for w in weights):
+        raise ValueError("weights must be non-negative")
+    mu = league_mu if league_mu > 0 else 1.3
+    scored = math.fsum(w * s.team_goals for w, s in zip(weights, samples))
+    conceded = math.fsum(w * s.opp_goals for w, s in zip(weights, samples))
+    att_raw = (scored / weight_sum) / mu
+    def_raw = (conceded / weight_sum) / mu
+    att = bayesian_smooth(att_raw, weight_sum, prior_att, poisson_k)
+    deff = bayesian_smooth(def_raw, weight_sum, prior_def, poisson_k)
+    return VenueIndex(
+        team_key=team_key,
+        venue_side=side,
+        sample_size=n,
+        attack_raw=att_raw,
+        defense_raw=def_raw,
+        attack_index=att,
+        defense_index=deff,
+        prior_strength=poisson_k,
+        league_attack_prior=prior_att,
+        league_defense_prior=prior_def,
+    )

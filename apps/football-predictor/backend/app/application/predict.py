@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -26,16 +26,23 @@ from app.domain.poisson import build_dixon_coles_matrix
 from app.domain.score_output import publish as publish_score_output
 from app.domain.strength import (
     ATTACK_CONTRAST,
+    DAY_DECAY_HALF_LIFE,
     MATCH_DECAY_HALF_LIFE,
+    SEASON_WINDOW,
     MatchSample,
     build_prekick_index,
+    build_weighted_prekick_index,
+    canonical_season_name,
+    day_decay_weight,
     estimate_league_priors,
     expected_goals,
+    open_seasons,
 )
 from app.domain.upset import compute_upset_metrics
 from app.infrastructure import models as m
 
-DEFAULT_MODEL_VERSION = "poisson-dc-0.4.3"
+LEGACY_MODEL_VERSION = "poisson-dc-0.4.3"
+DEFAULT_MODEL_VERSION = "poisson-dc-0.4.4"
 DEFAULT_PARAMS = {
     "rho": -0.05,
     "kappa": 5.0,
@@ -145,6 +152,30 @@ class PredictionOutput:
         return asdict(self)
 
 
+def _calendar_gap(earlier: str, later: str) -> int:
+    gap = (date.fromisoformat(later) - date.fromisoformat(earlier)).days
+    if gap < 1:
+        raise ValueError("match dates are not strictly ordered")
+    return gap
+
+
+def _team_window(before, seasons: set[str], team_id: int, cutoff: str, half_life: float):
+    samples: list[MatchSample] = []
+    weights: list[float] = []
+    for row in before:
+        if row[4] not in seasons:
+            continue
+        if row[2] == team_id:
+            sample = MatchSample(row[5], row[6], "home", match_date=row[1])
+        elif row[3] == team_id:
+            sample = MatchSample(row[6], row[5], "away", match_date=row[1])
+        else:
+            continue
+        samples.append(sample)
+        weights.append(day_decay_weight(_calendar_gap(row[1], cutoff), half_life))
+    return samples, weights
+
+
 class PredictMatch:
     def __init__(
         self,
@@ -172,47 +203,61 @@ class PredictMatch:
             research_only = True
             notes.append("incomplete data: probabilities may be research-only")
 
-        feature_cutoff = match.kickoff_at
+        use_days = self.model_version == DEFAULT_MODEL_VERSION
         league_id = self._league_id(match)
-        selection = self._select_prior_pool(league_id, feature_cutoff)
-        league_rows = selection.pop("_rows")
-        priors = estimate_league_priors([(r[0], r[1]) for r in league_rows])
-        selection["league_mu"] = priors.mu
-        selection["league_home_gpg"] = priors.home_gpg
-        selection["league_away_gpg"] = priors.away_gpg
-        poisson_k = float(self.params.get("poisson_k", self.params["kappa"]))
-        half_life = float(self.params["match_half_life"])
-        selection["poisson_k"] = poisson_k
-        selection["match_half_life"] = half_life
+        if use_days:
+            # Kept off the shared 0.4.3 parameter dict so that version's input hash stays put.
+            self.params.setdefault("day_half_life", DAY_DECAY_HALF_LIFE)
+            self.params.setdefault("season_window", SEASON_WINDOW)
+            feature_cutoff = match.match_date or ""
+            league_rows, selection, priors, home_idx, away_idx = self._day_window(match, feature_cutoff)
+        else:
+            feature_cutoff = match.kickoff_at
+            selection = self._select_prior_pool(league_id, feature_cutoff)
+            league_rows = selection.pop("_rows")
+            priors = estimate_league_priors([(r[0], r[1]) for r in league_rows])
+            selection["league_mu"] = priors.mu
+            selection["league_home_gpg"] = priors.home_gpg
+            selection["league_away_gpg"] = priors.away_gpg
+            poisson_k = float(self.params.get("poisson_k", self.params["kappa"]))
+            half_life = float(self.params["match_half_life"])
+            selection["poisson_k"] = poisson_k
+            selection["match_half_life"] = half_life
 
-        home_samples = self._team_samples(match.home_team_id, feature_cutoff, league_id)
-        away_samples = self._team_samples(match.away_team_id, feature_cutoff, league_id)
-        home_idx = build_prekick_index(
-            str(match.home_team_id),
-            "home",
-            home_samples,
-            league_mu=priors.mu,
-            poisson_k=poisson_k,
-            match_half_life=half_life,
-        )
-        away_idx = build_prekick_index(
-            str(match.away_team_id),
-            "away",
-            away_samples,
-            league_mu=priors.mu,
-            poisson_k=poisson_k,
-            match_half_life=half_life,
-        )
+            home_samples = self._team_samples(match.home_team_id, feature_cutoff, league_id)
+            away_samples = self._team_samples(match.away_team_id, feature_cutoff, league_id)
+            home_idx = build_prekick_index(
+                str(match.home_team_id),
+                "home",
+                home_samples,
+                league_mu=priors.mu,
+                poisson_k=poisson_k,
+                match_half_life=half_life,
+            )
+            away_idx = build_prekick_index(
+                str(match.away_team_id),
+                "away",
+                away_samples,
+                league_mu=priors.mu,
+                poisson_k=poisson_k,
+                match_half_life=half_life,
+            )
         line = match.handicap_line if match.handicap_line is not None else 0.0
 
         min_venue = int(self.params["min_venue_samples"])
         ext = self._external_lambda(match.id)
         own_reason: Optional[str] = None
+        if use_days:
+            home_n = int(selection["home_history_n"])
+            away_n = int(selection["away_history_n"])
+        else:
+            home_n = home_idx.sample_size
+            away_n = away_idx.sample_size
         if selection["pool"] != "league":
             own_reason = selection["reason"]
-        elif home_idx.sample_size < min_venue or away_idx.sample_size < min_venue:
+        elif home_n < min_venue or away_n < min_venue:
             own_reason = (
-                f"主队开球前样本 {home_idx.sample_size}、客队开球前样本 {away_idx.sample_size}，"
+                f"主队开球前样本 {home_n}、客队开球前样本 {away_n}，"
                 f"低于门槛 {min_venue}（同联赛主客场都计入）；不用联赛均值冒充球队概率"
             )
         if ext is not None:
@@ -242,11 +287,20 @@ class PredictMatch:
             )
             selection["lambda_source"] = "own_model"
             selection["attack_contrast"] = contrast
-            selection["lambda_reason"] = (
-                "同联赛主客场均 × 该队开球前攻防。攻防按比赛场次衰减，半衰期 "
-                f"{half_life:g} 场，最近一场权重 1，收缩用权重和、先验 poisson_k。"
-                f"再乘攻强对比 (主攻/客攻)^{contrast:.3f}"
-            )
+            if use_days:
+                day_h = float(selection["day_half_life"])
+                selection["lambda_reason"] = (
+                    "同联赛主客场均 × 该队比赛日之前的攻防。最近 "
+                    f"{int(selection['season_window'])} 个赛季，权重 2^(-t/{day_h:g})，"
+                    "t 是比赛日整天差。收缩用权重和、先验 poisson_k。不叠场次半衰期。"
+                    f"再乘攻强对比 (主攻/客攻)^{contrast:.3f}"
+                )
+            else:
+                selection["lambda_reason"] = (
+                    "同联赛主客场均 × 该队开球前攻防。攻防按比赛场次衰减，半衰期 "
+                    f"{float(self.params['match_half_life']):g} 场，最近一场权重 1，收缩用权重和、先验 poisson_k。"
+                    f"再乘攻强对比 (主攻/客攻)^{contrast:.3f}"
+                )
 
         matrix = build_dixon_coles_matrix(
             lh,
@@ -518,6 +572,119 @@ class PredictMatch:
             .order_by(m.ExternalLambda.collected_at.desc())
             .limit(1)
         )
+
+    def _day_window(self, match: m.Match, feature_cutoff: str):
+        """Last three seasons, weighted by calendar days. Same-day results stay out."""
+        league_id = self._league_id(match)
+        league = self.session.get(m.League, league_id) if league_id else None
+        code = league.code if league else ""
+        poisson_k = float(self.params.get("poisson_k", self.params["kappa"]))
+        day_h = float(self.params["day_half_life"])
+        n_seasons = int(self.params["season_window"])
+        dated = self._dated_results(league_id) if league_id else []
+        starts = []
+        for row in dated:
+            starts.append((row[4], row[1]))
+        # The fixture itself can open its season even before it has a result.
+        if feature_cutoff and match.season_id:
+            own_season = self.session.get(m.Season, match.season_id)
+            if own_season is not None:
+                starts.append(
+                    (canonical_season_name(code, own_season.name), feature_cutoff)
+                )
+        window = set(open_seasons(starts, feature_cutoff, n_seasons)) if feature_cutoff else set()
+        before = [row for row in dated if feature_cutoff and row[1] < feature_cutoff]
+        window_rows = [row for row in before if row[4] in window]
+        weights = [
+            day_decay_weight(_calendar_gap(row[1], feature_cutoff), day_h) for row in window_rows
+        ]
+        priors = estimate_league_priors([(row[5], row[6]) for row in window_rows], weights or None)
+        league_rows = [
+            (row[5], row[6], row[7], row[8]) for row in before
+        ]
+        home_samples, home_weights = _team_window(before, window, match.home_team_id, feature_cutoff, day_h)
+        away_samples, away_weights = _team_window(before, window, match.away_team_id, feature_cutoff, day_h)
+        home_idx = build_weighted_prekick_index(
+            str(match.home_team_id),
+            "home",
+            home_samples,
+            home_weights,
+            league_mu=priors.mu,
+            poisson_k=poisson_k,
+        )
+        away_idx = build_weighted_prekick_index(
+            str(match.away_team_id),
+            "away",
+            away_samples,
+            away_weights,
+            league_mu=priors.mu,
+            poisson_k=poisson_k,
+        )
+        min_league = int(self.params["min_league_matches"])
+        n_league = len(before)
+        ok = n_league >= min_league
+        selection = {
+            "pool": "league" if ok else "insufficient",
+            "league_code": code or None,
+            "n_matches": n_league,
+            "min_league_matches": min_league,
+            "reason": (
+                f"同联赛 {code} 赛前赛果 {n_league} 场 ≥ {min_league}"
+                if ok
+                else f"同联赛 {code or '未知'} 赛前赛果 {n_league} 场 < {min_league}；"
+                "禁止跨联赛/换同义键凑样本"
+            ),
+            "league_mu": priors.mu,
+            "league_home_gpg": priors.home_gpg,
+            "league_away_gpg": priors.away_gpg,
+            "poisson_k": poisson_k,
+            "day_half_life": day_h,
+            "season_window": n_seasons,
+            "cutoff": "match_date",
+            "home_history_n": sum(1 for row in before if row[2] == match.home_team_id or row[3] == match.home_team_id),
+            "away_history_n": sum(1 for row in before if row[2] == match.away_team_id or row[3] == match.away_team_id),
+        }
+        return league_rows, selection, priors, home_idx, away_idx
+
+    def _dated_results(self, league_id: Optional[int]) -> list[tuple]:
+        """Finished matches with a calendar day. Row is id, date, home, away, season, goals."""
+        if league_id is None:
+            return []
+        q = (
+            select(
+                m.Match.id,
+                m.Match.match_date,
+                m.Match.home_team_id,
+                m.Match.away_team_id,
+                m.Season.name,
+                m.MatchResult.ft_home_goals,
+                m.MatchResult.ft_away_goals,
+                m.MatchResult.ht_home_goals,
+                m.MatchResult.ht_away_goals,
+            )
+            .join(m.Match, m.Match.id == m.MatchResult.match_id)
+            .join(m.Season, m.Season.id == m.Match.season_id)
+            .where(m.Season.league_id == league_id, m.Match.match_date.is_not(None))
+        )
+        league = self.session.get(m.League, league_id)
+        code = league.code if league else ""
+        rows = []
+        for match_id, match_day, home_id, away_id, season_name, hg, ag, hth, hta in self.session.execute(q).all():
+            rows.append(
+                (
+                    int(match_id),
+                    str(match_day),
+                    int(home_id),
+                    int(away_id),
+                    canonical_season_name(code, str(season_name)),
+                    int(hg),
+                    int(ag),
+                    None if hth is None else int(hth),
+                    None if hta is None else int(hta),
+                )
+            )
+        rows.sort(key=lambda row: (row[1], row[0]))
+        return rows
 
     def _league_id(self, match: m.Match) -> Optional[int]:
         if not match.season_id:

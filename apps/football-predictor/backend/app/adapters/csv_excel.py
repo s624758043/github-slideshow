@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -31,6 +31,21 @@ SANDBOX_DIR_MARKERS = ("sandbox", "fixtures/tests", "fixtures\\tests")
 
 class AdapterError(ValueError):
     """Raised when a required column is missing or a row cannot be parsed."""
+
+
+def _written_date(value: Any) -> Optional[str]:
+    """Calendar day as written, YYYY-MM-DD. Does not parse the clock as UTC."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    text = str(value).strip()
+    if len(text) < 10 or text[4] != "-" or text[7] != "-":
+        return None
+    day = text[:10]
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        return None
+    return day
 
 
 def _parse_dt(value: Any, *, field_name: str) -> datetime:
@@ -236,6 +251,8 @@ class CsvExcelAdapter:
             league = _opt_str(row.get("league_code"))
             if window.league_codes and league and league not in window.league_codes:
                 continue
+            explicit_day = _written_date(row.get("match_date"))
+            written_day = explicit_day or _written_date(row.get("kickoff_at"))
             out.append(
                 MatchRef(
                     external_match_key=_req_str(
@@ -255,6 +272,7 @@ class CsvExcelAdapter:
                     fixture_verify_status=_opt_str(row.get("fixture_verify_status")),
                     home_team_name=_opt_str(row.get("home_team_name")),
                     away_team_name=_opt_str(row.get("away_team_name")),
+                    match_date=written_day,
                 )
             )
         return out
