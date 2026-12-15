@@ -26,7 +26,7 @@ def test_health(client: TestClient) -> None:
     assert r.status_code == 200
     body = r.json()
     assert body["milestone"] == "UI"
-    assert body["model_version"] == "poisson-dc-0.4.2"
+    assert body["model_version"] == "poisson-dc-0.4.3"
 
 
 def test_import_and_quality(client: TestClient, fixtures_complete: Path) -> None:

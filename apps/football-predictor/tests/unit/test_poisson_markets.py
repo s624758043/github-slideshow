@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import ast
+import math
 from pathlib import Path
 
 from app.domain.markets import one_x_two_from_matrix, score_probs, total_goals_probs
 from app.domain.poisson import build_dixon_coles_matrix
 from app.domain.strength import (
     ATTACK_CONTRAST,
+    MATCH_DECAY_HALF_LIFE,
     MatchSample,
     bayesian_smooth,
     build_prekick_index,
@@ -102,7 +104,65 @@ def test_attack_contrast_tilts_the_stronger_attack() -> None:
     tilted_h, tilted_a = expected_goals(home, away, league_home=1.6, league_away=1.2)
     factor = (home.attack_index / away.attack_index) ** ATTACK_CONTRAST
     assert ATTACK_CONTRAST == 0.093
+    assert MATCH_DECAY_HALF_LIFE == 47.41
     assert tilted_h > plain_h
     assert tilted_a < plain_a
     assert abs(tilted_h - plain_h * factor) < 1e-12
     assert abs(tilted_a - plain_a / factor) < 1e-12
+
+
+def test_match_count_decay_weights_the_latest_match() -> None:
+    """Oldest first. Half-life 1 is weight 1, 1/2, 1/4 from the latest match back."""
+    newest_hot = [
+        MatchSample(0, 0, "home"),
+        MatchSample(0, 0, "home"),
+        MatchSample(5, 0, "home"),
+    ]
+    oldest_hot = [
+        MatchSample(5, 0, "home"),
+        MatchSample(0, 0, "home"),
+        MatchSample(0, 0, "home"),
+    ]
+    hot_now = build_prekick_index(
+        "t", "home", newest_hot, league_mu=1.5, poisson_k=10.0, match_half_life=1.0
+    )
+    hot_old = build_prekick_index(
+        "t", "home", oldest_hot, league_mu=1.5, poisson_k=10.0, match_half_life=1.0
+    )
+    assert hot_now.sample_size == 3
+    assert hot_now.attack_index > hot_old.attack_index
+
+    seq = [
+        MatchSample(1, 0, "home"),
+        MatchSample(2, 1, "away"),
+        MatchSample(3, 2, "home"),
+    ]
+    idx = build_prekick_index(
+        "t", "home", seq, league_mu=1.5, poisson_k=10.0, match_half_life=1.0
+    )
+    # Weights 1/4, 1/2, 1 from oldest to newest. W=1.75, goals for 4.25, against 2.5.
+    att = (4.25 / 1.5 + 10.0) / (1.75 + 10.0)
+    deff = (2.5 / 1.5 + 10.0) / (1.75 + 10.0)
+    assert abs(idx.attack_index - att) < 1e-12
+    assert abs(idx.defense_index - deff) < 1e-12
+
+    plain = build_prekick_index(
+        "t", "home", seq, league_mu=1.5, poisson_k=10.0, match_half_life=math.inf
+    )
+    n, k, mu = 3.0, 10.0, 1.5
+    raw_att = ((1 + 2 + 3) / n) / mu
+    raw_def = ((0 + 1 + 2) / n) / mu
+    assert abs(plain.attack_index - (n / (n + k)) * raw_att - k / (n + k)) < 1e-12
+    assert abs(plain.defense_index - (n / (n + k)) * raw_def - k / (n + k)) < 1e-12
+
+    produced = build_prekick_index("t", "home", seq, league_mu=1.5, poisson_k=10.0)
+    explicit = build_prekick_index(
+        "t",
+        "home",
+        seq,
+        league_mu=1.5,
+        poisson_k=10.0,
+        match_half_life=MATCH_DECAY_HALF_LIFE,
+    )
+    assert produced.attack_index == explicit.attack_index
+    assert produced.defense_index == explicit.defense_index

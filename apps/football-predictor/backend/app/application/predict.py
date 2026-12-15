@@ -26,6 +26,7 @@ from app.domain.poisson import build_dixon_coles_matrix
 from app.domain.score_output import publish as publish_score_output
 from app.domain.strength import (
     ATTACK_CONTRAST,
+    MATCH_DECAY_HALF_LIFE,
     MatchSample,
     build_prekick_index,
     estimate_league_priors,
@@ -34,7 +35,7 @@ from app.domain.strength import (
 from app.domain.upset import compute_upset_metrics
 from app.infrastructure import models as m
 
-DEFAULT_MODEL_VERSION = "poisson-dc-0.4.2"
+DEFAULT_MODEL_VERSION = "poisson-dc-0.4.3"
 DEFAULT_PARAMS = {
     "rho": -0.05,
     "kappa": 5.0,
@@ -46,6 +47,11 @@ DEFAULT_PARAMS = {
     # and away λ by the inverse. 0.093 is the full-eligible minimum. On the 19964-match gate
     # it lowers log loss by more than two standard errors and does not cut the 0-1/2-3/4+ hits.
     "attack_contrast": ATTACK_CONTRAST,
+    # Pre-kickoff attack and defense decay by matches ago. The latest match has
+    # weight 1, and the match j ago has weight 2**(-j/half_life). Shrinkage uses
+    # the weight sum instead of the match count. 47.41 is the lowest full-sample
+    # log loss on a 0.01-match grid that clears the 19964-match gate.
+    "match_half_life": MATCH_DECAY_HALF_LIFE,
     "max_goals": 8,
     "compute_max": 20,
     # 开球前同联赛全部已赛（主客场都算）至少需要的场次；不足 → NO_PROBABILITY
@@ -175,7 +181,9 @@ class PredictMatch:
         selection["league_home_gpg"] = priors.home_gpg
         selection["league_away_gpg"] = priors.away_gpg
         poisson_k = float(self.params.get("poisson_k", self.params["kappa"]))
+        half_life = float(self.params["match_half_life"])
         selection["poisson_k"] = poisson_k
+        selection["match_half_life"] = half_life
 
         home_samples = self._team_samples(match.home_team_id, feature_cutoff, league_id)
         away_samples = self._team_samples(match.away_team_id, feature_cutoff, league_id)
@@ -185,6 +193,7 @@ class PredictMatch:
             home_samples,
             league_mu=priors.mu,
             poisson_k=poisson_k,
+            match_half_life=half_life,
         )
         away_idx = build_prekick_index(
             str(match.away_team_id),
@@ -192,6 +201,7 @@ class PredictMatch:
             away_samples,
             league_mu=priors.mu,
             poisson_k=poisson_k,
+            match_half_life=half_life,
         )
         line = match.handicap_line if match.handicap_line is not None else 0.0
 
@@ -233,7 +243,8 @@ class PredictMatch:
             selection["lambda_source"] = "own_model"
             selection["attack_contrast"] = contrast
             selection["lambda_reason"] = (
-                "同联赛主客场均 × 该队开球前攻防（poisson_k 收缩），"
+                "同联赛主客场均 × 该队开球前攻防。攻防按比赛场次衰减，半衰期 "
+                f"{half_life:g} 场，最近一场权重 1，收缩用权重和、先验 poisson_k。"
                 f"再乘攻强对比 (主攻/客攻)^{contrast:.3f}"
             )
 
@@ -561,10 +572,16 @@ class PredictMatch:
     def _team_samples(
         self, team_id: int, cutoff: str, league_id: Optional[int]
     ) -> list[MatchSample]:
-        samples: list[MatchSample] = []
+        """Oldest first. The decay treats the last sample as the most recent match."""
+        events: list[tuple[str, int, MatchSample]] = []
         for venue, team_col in (("home", m.Match.home_team_id), ("away", m.Match.away_team_id)):
             q = (
-                select(m.MatchResult.ft_home_goals, m.MatchResult.ft_away_goals)
+                select(
+                    m.Match.kickoff_at,
+                    m.Match.id,
+                    m.MatchResult.ft_home_goals,
+                    m.MatchResult.ft_away_goals,
+                )
                 .join(m.Match, m.Match.id == m.MatchResult.match_id)
                 .where(team_col == team_id, m.Match.kickoff_at < cutoff)
             )
@@ -572,12 +589,14 @@ class PredictMatch:
                 q = q.join(m.Season, m.Season.id == m.Match.season_id).where(
                     m.Season.league_id == league_id
                 )
-            for hg, ag in self.session.execute(q).all():
+            for kickoff, match_id, hg, ag in self.session.execute(q).all():
                 if venue == "home":
-                    samples.append(MatchSample(team_goals=int(hg), opp_goals=int(ag), venue="home"))
+                    sample = MatchSample(team_goals=int(hg), opp_goals=int(ag), venue="home")
                 else:
-                    samples.append(MatchSample(team_goals=int(ag), opp_goals=int(hg), venue="away"))
-        return samples
+                    sample = MatchSample(team_goals=int(ag), opp_goals=int(hg), venue="away")
+                events.append((str(kickoff), int(match_id), sample))
+        events.sort(key=lambda item: (item[0], item[1]))
+        return [item[2] for item in events]
 
     def _ensure_model_version(self) -> None:
         row = self.session.scalar(
