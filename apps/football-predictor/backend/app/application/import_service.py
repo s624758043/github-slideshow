@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from sqlalchemy import select
@@ -94,6 +95,7 @@ class ImportService:
                     collected_at=_iso(ref.provenance.collected_at),
                     fixture_ref=ref.fixture_ref,
                     fixture_verify_status=ref.fixture_verify_status,
+                    match_date=ref.match_date,
                 )
                 self.session.add(match)
                 self.session.flush()
@@ -108,6 +110,8 @@ class ImportService:
                 existing.collected_at = _iso(ref.provenance.collected_at)
                 existing.fixture_ref = ref.fixture_ref
                 existing.fixture_verify_status = ref.fixture_verify_status
+                if ref.match_date:
+                    existing.match_date = ref.match_date
                 key_to_match_id[ref.external_match_key] = existing.id
                 result.matches += 1
 
@@ -416,6 +420,29 @@ class ImportService:
     def _match_id_by_key(self, key: str) -> Optional[int]:
         row = self.session.scalar(select(m.Match).where(m.Match.external_match_key == key))
         return row.id if row else None
+
+    def backfill_match_dates(self, master_path: str) -> int:
+        """Copy the master table's match_date onto rows keyed by match_id.
+
+        The date is the source column. It is not parsed with utc=True.
+        """
+        updated = 0
+        with open(master_path, newline="", encoding="utf-8-sig") as handle:
+            for row in csv.DictReader(handle):
+                key = (row.get("match_id") or "").strip()
+                day = (row.get("match_date") or "").strip()
+                if not key or not day:
+                    continue
+                date.fromisoformat(day)
+                match = self.session.scalar(
+                    select(m.Match).where(m.Match.external_match_key == key)
+                )
+                if match is None or match.match_date == day:
+                    continue
+                match.match_date = day
+                updated += 1
+        self.session.flush()
+        return updated
 
     def _unresolved(self, entity_type: str, external_key: str, detail: str) -> None:
         self.session.add(

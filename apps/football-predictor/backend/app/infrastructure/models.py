@@ -56,6 +56,9 @@ class Match(Base):
     external_match_key: Mapped[Optional[str]] = mapped_column(String, unique=True)
     jc_match_no: Mapped[Optional[str]] = mapped_column(String)
     kickoff_at: Mapped[str] = mapped_column(String, nullable=False)
+    # Calendar day from the source table, YYYY-MM-DD. Not derived by treating a
+    # clock without a zone as UTC.
+    match_date: Mapped[Optional[str]] = mapped_column(String)
     home_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), nullable=False)
     away_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), nullable=False)
     handicap_line: Mapped[Optional[float]] = mapped_column(Float)

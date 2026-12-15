@@ -72,6 +72,7 @@ class MatchRef:
     fixture_verify_status: Optional[str] = None
     home_team_name: Optional[str] = None
     away_team_name: Optional[str] = None
+    match_date: Optional[str] = None
 
 
 @dataclass(frozen=True)

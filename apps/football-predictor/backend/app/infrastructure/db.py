@@ -39,7 +39,11 @@ def init_db(engine: Engine) -> None:
 
 
 _ADDED_COLUMNS = {
-    "matches": {"fixture_ref": "VARCHAR", "fixture_verify_status": "VARCHAR"},
+    "matches": {
+        "fixture_ref": "VARCHAR",
+        "fixture_verify_status": "VARCHAR",
+        "match_date": "VARCHAR",
+    },
 }
 
 
