@@ -98,6 +98,7 @@ def test_named_import_keeps_reprinted_odds_off_lambda(tmp_path):
     pred = client.post(f"/api/predict/{rows[0]['id']}", json={"sandbox": False}).json()
     assert pred["lambda_home"] == 2.95
     assert pred["lambda_away"] == 1.22
-    assert pred["model_version"] == "poisson-dc-0.4.2"
+    # The λ is the frozen external 0.4.2 number. The service that serves it is 0.4.3.
+    assert pred["model_version"] == "poisson-dc-0.4.3"
     assert pred["param_selection"]["lambda_source"] == "external"
     assert BUNDLE.joinpath("matches.csv").is_file()
