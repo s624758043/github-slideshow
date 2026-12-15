@@ -1,0 +1,36 @@
+{
+  "slate_id": "jc_261215",
+  "plan_version": "JC261215-POISSON-DC-0.4.2",
+  "model_version": "poisson-dc-0.4.2",
+  "source": "JC20261215_REPORT.md",
+  "collected_at": "2026-12-15T02:10:00Z",
+  "note": "生产模型 poisson-dc-0.4.2（k=10，ρ=-0.05，T=1，ε=0.093）按主表同联赛门槛出数。澳超主表样本不足门槛，整场 NO_PROBABILITY。外网转载价只在 sp_reference，不进 λ，不选方向。不改生产参数，不改已发周一预测。",
+  "matches": [
+    {
+      "jc_match_no": "周二001",
+      "home_team": "阿德莱德联",
+      "away_team": "布里斯班狮吼",
+      "league": "澳超",
+      "kickoff_at": "2026-12-15T08:30:00Z",
+      "kickoff_beijing": "12-15 16:30",
+      "probability_status": "NO_PROBABILITY",
+      "probability_reason": "主表 Australia/A-League 开球前同联赛已赛远低于 30；阿德莱德联同联赛已赛 <3，布里斯班狮吼同联赛已赛 <3。不跨联赛凑样本，不回退公开历史表当生产概率。",
+      "model_sources": {},
+      "total_goals": {},
+      "correct_score_poisson": {},
+      "published": {},
+      "htft_status": "NO_PROBABILITY",
+      "htft_reason": "整场无生产概率，半全场同样没有概率",
+      "htft": {},
+      "handicap_line": -1,
+      "handicap": {},
+      "sp_reference": {
+        "1x2": {"H": 1.96, "D": 3.56, "A": 2.87},
+        "handicap": {"line": -1, "H": 3.77, "D": 3.95, "A": 1.61},
+        "odds_role": "转载对照",
+        "odds_source": "竞彩雷达/公开页",
+        "collected_at": "2026-12-15T02:03:00Z"
+      }
+    }
+  ]
+}
