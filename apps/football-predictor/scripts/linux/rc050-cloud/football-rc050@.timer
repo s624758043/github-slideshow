@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule Football RC 0.5.0 task %i in Asia/Shanghai
+
+[Timer]
+Timezone=Asia/Shanghai
+Unit=football-rc050@%i.service
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

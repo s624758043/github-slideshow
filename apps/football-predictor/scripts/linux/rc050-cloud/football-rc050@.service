@@ -1,0 +1,17 @@
+[Unit]
+Description=Football RC 0.5.0 cloud task %i
+Documentation=file:/opt/football-rc050/apps/football-predictor/scripts/linux/rc050-cloud/README.md
+
+[Service]
+Type=oneshot
+User=football-%i
+Group=football-%i
+NoNewPrivileges=true
+PrivateTmp=true
+WorkingDirectory=/srv/football-rc050
+Environment=PYTHONPATH=/opt/football-rc050/apps/football-predictor/backend
+Environment=TZ=Asia/Shanghai
+# Formal collection stays off until a person enables it on the persistent host.
+# Environment=FOOTBALL_RC050_ENABLED=1
+ExecStart=/usr/bin/python3 /opt/football-rc050/apps/football-predictor/scripts/v050_rc_phase2.py run-task --registration /etc/football-rc050/registration.json --task %i
+Nice=10

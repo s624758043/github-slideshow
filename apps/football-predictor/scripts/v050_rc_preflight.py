@@ -12,6 +12,14 @@ from zoneinfo import ZoneInfo
 
 FROZEN = "005b732e98a7ae48549d7c41ebe1f1b443a28f70"
 CANDIDATE_SCHEMA = "rc050-candidate-gate-register-v1"
+CLOUD_SCHEMA = "rc050-cloud-candidate-gate-v1"
+CLOUD_GATES = ("CLOUD-01", "CLOUD-02", "CLOUD-03", "CLOUD-04", "CLOUD-05", "CLOUD-06")
+CLOUD_TASKS = tuple(f"CLOUD-{role.upper()}" for role in ("fixtures", "predict", "results", "quality", "evaluate", "sync"))
+CLOUD_TASK_FIELDS = (
+    "deployment_state", "service_name", "execution_identity", "user_or_service_account", "executable",
+    "arguments", "working_directory", "python_version", "dependencies", "tzdata_version",
+    "execution_permissions", "log_path", "schedule", "last_run_result", "enabled",
+)
 CODE_ISOLATION = "HTFT-CODE-ISOLATION"
 OPERATIONAL_SECURITY = "HTFT-OPERATIONAL-SECURITY"
 REPO = Path(__file__).resolve().parents[3]
@@ -358,6 +366,9 @@ def review(pack=None, *, register_path=None, evidence_root=None, trusted_sha=Non
         raw = _bounded_read(Path(register_path) if register_path else pack / "register.json")
         sealed_register = _hex(trusted_sha) and hashlib.sha256(raw).hexdigest() == trusted_sha
         doc = _load(raw)
+        if doc.get("schema") == CLOUD_SCHEMA:
+            return review_cloud(doc, candidate=candidate, observation=observation,
+                                evidence_root=evidence_root, now=now)
         candidate_schema = doc.get("schema") == CANDIDATE_SCHEMA
         if candidate_schema:
             if not _hex(candidate, COMMIT) or not isinstance(doc.get("records"), list):
@@ -505,6 +516,99 @@ def review(pack=None, *, register_path=None, evidence_root=None, trusted_sha=Non
     blocked = bool(structural or code_blocks or any(not item["accepted"] for item in launch))
     return {"status": "BLOCKED" if blocked else "READY", "read_only": True, "issues": structural,
             "requirements": list(items.values())}
+
+
+def cloud_task_issues(checks):
+    state = checks.get("deployment_state")
+    if state == "NOT_DEPLOYED":
+        return ["not_deployed"]
+    if state not in {"DEPLOYED_DISABLED", "DEPLOYED_ENABLED"}:
+        return ["deployment_state_unrecognized"]
+    missing = [f"required:{key}" for key in CLOUD_TASK_FIELDS if not _present(checks.get(key))]
+    if missing:
+        return missing
+    if str(checks.get("user_or_service_account")) in {"root", "0"}:
+        return ["task_must_not_run_as_root"]
+    if state == "DEPLOYED_DISABLED" and checks.get("enabled") is not False:
+        return ["disabled_deployment_must_be_enabled_false"]
+    if state == "DEPLOYED_ENABLED":
+        if checks.get("enabled") is not True or checks.get("last_run_result") != 0:
+            return ["enabled_deployment_requires_a_completed_run"]
+        if not all(checks.get(key) is True for key in ("independent_grant", "persistent_storage", "formal_approval")):
+            return ["enabled_task_missing_grant_storage_or_approval"]
+    return []
+
+
+def cloud_environment_issues(checks):
+    if checks.get("environment_class") != "PERSISTENT_LINUX_HOST":
+        return ["ephemeral_agent_is_not_production"]
+    required = ("systemd_timers", "persistent_data_volume", "clock_synchronized", "separate_service_accounts")
+    if not all(checks.get(key) is True for key in required):
+        return ["cloud_environment_incomplete"]
+    return []
+
+
+def review_cloud(doc, *, candidate, observation, evidence_root, now):
+    """Cloud candidate gate. It never promotes a record and never accepts this agent VM as production."""
+    now = now or datetime.now(timezone.utc)
+    structural = []
+    if doc.get("target_commit") != candidate or doc.get("windows_tasks") != "NOT_APPLICABLE":
+        structural.append("commit_target_mismatch" if doc.get("target_commit") != candidate else "windows_tasks_must_be_not_applicable")
+    if observation and not observation.get("error"):
+        if observation.get("commit") != doc.get("target_commit"):
+            structural.append("commit_target_mismatch")
+        if observation.get("protocol_sha256") and observation.get("protocol_sha256") != doc.get("phase2_protocol_sha256"):
+            structural.append("protocol_hash_mismatch")
+        if observation.get("production_tree_unchanged") is False:
+            structural.append("production_baseline_drift")
+    elif observation and observation.get("error"):
+        structural.append(observation["error"])
+    launch = {"SOURCE-01", "TRANSFER-01", "APPROVAL-01", "GATE-01", *CLOUD_GATES, *CLOUD_TASKS,
+              *(f"TASK-{role.upper()}" for role in ROLES), OPERATIONAL_SECURITY}
+    items = []
+    for row in doc.get("records") or []:
+        requirement = row.get("requirement_id")
+        state = row.get("status")
+        issues = []
+        if requirement in {f"WIN-{role.upper()}" for role in ROLES} | {"STORAGE-01", "HTFT-01", "BACKUP-01"}:
+            if state != "NOT_APPLICABLE":
+                issues.append("windows_requirement_not_applicable")
+            items.append({"requirement_id": requirement, "status": "NOT_APPLICABLE" if not issues else "REJECTED",
+                          "accepted": not issues, "formal_acceptance": False, "issues": issues,
+                          "blocks_launch": bool(issues)})
+            continue
+        if requirement == CODE_ISOLATION:
+            passed = state == "CODE_PASS" and not structural
+            items.append({"requirement_id": requirement, "status": "CODE_PASS" if passed else "REJECTED",
+                          "code_result": "PASS" if passed else "FAIL", "formal_acceptance": False,
+                          "accepted": False, "issues": [] if passed else ["code_isolation_not_recorded"],
+                          "blocks_launch": not passed})
+            continue
+        if state == "NOT_DEPLOYED":
+            issues = ["not_deployed"]
+        elif state != "VERIFIED":
+            issues = [f"evidence_{str(state).lower()}"]
+        else:
+            issues = ["protected_attestation_or_attachment_missing_invalid"]
+            if evidence_root is not None and row.get("evidence_path"):
+                try:
+                    payload = _load(_bounded_read(_restricted_path(evidence_root, row["evidence_path"])))
+                    checks = payload.get("checks") or {}
+                    if requirement == "CLOUD-01":
+                        issues = cloud_environment_issues(checks)
+                    elif requirement in CLOUD_TASKS:
+                        issues = cloud_task_issues(checks)
+                    else:
+                        issues = [] if checks else ["field_or_evidence_check_failed"]
+                except (OSError, ValueError, KeyError, TypeError):
+                    issues = ["protected_attestation_or_attachment_missing_invalid"]
+        blocks = requirement in launch
+        items.append({"requirement_id": requirement, "owner": row.get("owner"), "status": state if state != "VERIFIED" or not issues else "REJECTED",
+                      "accepted": not issues, "formal_acceptance": bool(requirement in CLOUD_TASKS and state == "VERIFIED" and not issues and "not_deployed" not in issues),
+                      "issues": issues, "blocks_launch": blocks and bool(issues)})
+    blocked = bool(structural or any(item["blocks_launch"] for item in items))
+    return {"status": "BLOCKED" if blocked else "READY", "read_only": True, "deployment": "cloud-linux",
+            "issues": structural, "requirements": items}
 
 
 def main(argv=None):
