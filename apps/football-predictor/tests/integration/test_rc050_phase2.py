@@ -7,7 +7,8 @@ import pytest
 from app.application import rc050_phase2 as phase2
 from app.application import rc050_phase2_metrics as metrics
 from app.application import rc050_phase2_storage as storage
-from app.application.rc050_inputs import canonical, digest, iso
+from app.application.rc050_config import ARMS
+from app.application.rc050_inputs import IDENTITY, canonical, digest, iso
 from scripts import v050_rc_phase2 as runner
 from scripts.v050_rc_phase2_smoke import LOCK_AT, fixture, result, setup, stage
 
@@ -193,3 +194,25 @@ def test_first_crossing_transaction_recovers_on_failed_leaf_seal(tmp_path, monke
     assert final["formal_sample_count"] == 0
     with storage.state(run) as db, pytest.raises(sqlite3.IntegrityError, match="immutable"):
         db.execute("UPDATE line_seals SET body='{}'")
+
+
+def test_500_results_from_only_seven_qualified_leagues_do_not_seal(tmp_path, monkeypatch):
+    run, landing, trust, qualified, lock = setup(tmp_path)
+    home_probs = {"H": 0.60, "D": 0.2, "A": 0.2}
+    available = LOCK_AT + timedelta(days=70)
+    preds, actuals = {}, []
+    for i in range(500):
+        kickoff = LOCK_AT + timedelta(days=2 + (40 if i % 2 else 0))
+        target = fixture(f"L{i % 7 + 1}", str(i), kickoff)
+        key = canonical([target[k] for k in IDENTITY])
+        preds[key] = {"key": key, "fixture": target,
+                      "features": {"elo": dict.fromkeys(ARMS, home_probs), "dc": home_probs}}
+        actuals.append(result(target, (2, 1), (None, None)))
+    monkeypatch.setattr(phase2, "_forecasts", lambda *args: preds)
+    stage(landing, trust, "results-seven-leagues", available, results=actuals)
+    phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=available)
+    phase2.results(run, lock, lambda: available, qualified)
+    hda = phase2.evaluate(run, lock, qualified)["lines"]["hda"]
+    assert hda["status"] == "COLLECTING"
+    assert hda["observed"] == {"matches": 500, "leagues": 7, "months": 2}
+    assert "metrics" not in hda
