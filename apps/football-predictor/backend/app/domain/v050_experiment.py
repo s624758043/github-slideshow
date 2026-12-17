@@ -398,7 +398,7 @@ def match_fit(rows: Sequence[HistoryRow], fixture: HistoryRow, params: Experimen
     """Rates for one fixture. Scores on the fixture date stay out. kickoff_time is ignored."""
     key = league_key(fixture.country, fixture.league)
     league_rows = _same_league(rows, key)
-    earlier = _earlier(league_rows, fixture.match_date)
+    earlier = [row for row in _earlier(league_rows, fixture.match_date) if row.match_id != fixture.match_id]
     window = _window_names(league_rows, fixture.match_date, fixture.season, fixture.league.strip())
     window_set = set(window)
     weighted = [row for row in earlier if _canon(row) in window_set]
@@ -529,7 +529,11 @@ def half_alphas(
     earlier = [
         row
         for row in _earlier(_same_league(rows, key), fixture.match_date)
-        if row.ht_home is not None and row.ht_away is not None
+        if row.match_id != fixture.match_id
+        and row.ht_home is not None
+        and row.ht_away is not None
+        and row.ht_home <= row.ft_home
+        and row.ht_away <= row.ft_away
     ]
     if len(earlier) < MIN_HT:
         return None
@@ -931,3 +935,70 @@ def nine_cell_grid(
                     acc[:, state * 3 + ft] += piece * block[:, ux, uy]
     acc /= acc.sum(axis=1, keepdims=True)
     return acc
+
+
+def fit_rho(lambda_home, lambda_away, home_goals, away_goals, *, prior: float = -0.05, kappa: float = 10.0) -> tuple[float, dict]:
+    """Shrink a rho chosen on these rows only.
+
+    The search is a fixed golden section on the mean analytical score log
+    probability, inside the rho values that keep at least 30 matches in the
+    positive-tau region. It does not read any row that the caller left out.
+    """
+    from app.domain.poisson import dixon_coles_log_prob
+    from app.domain.v050_config import shrink_rho
+
+    lh = np.asarray(lambda_home, dtype=np.float64).reshape(-1)
+    la = np.asarray(lambda_away, dtype=np.float64).reshape(-1)
+    yh = np.asarray(home_goals).reshape(-1)
+    ya = np.asarray(away_goals).reshape(-1)
+    if len(lh) < 30:
+        return float(prior), {"status": "fallback", "n": int(len(lh)), "raw": float(prior), "lo": None}
+    # One queue: every candidate rho is scored on all training rows.
+    # The interval is the rhos that keep tau positive on every one of those rows.
+    bound = np.maximum(-1.0 / np.maximum(lh, 1e-6), -1.0 / np.maximum(la, 1e-6))
+    lo = float(bound.max()) + 1e-6
+    hi = 0.0
+    if lo >= hi:
+        return float(prior), {"status": "fallback", "n": int(len(lh)), "raw": float(prior), "lo": lo}
+
+    def mean_nll(rho: float) -> float:
+        log_p = dixon_coles_log_prob(lh, la, yh, ya, rho)
+        if not np.isfinite(log_p).all():
+            return 1e9
+        return float((-log_p).mean())
+
+    gr = (math.sqrt(5.0) - 1.0) / 2.0
+    a, b = lo, hi
+    c = b - gr * (b - a)
+    d = a + gr * (b - a)
+    fc, fd = mean_nll(c), mean_nll(d)
+    for _ in range(48):
+        if fc <= fd:
+            b, d, fd = d, c, fc
+            c = b - gr * (b - a)
+            fc = mean_nll(c)
+        else:
+            a, c, fc = c, d, fd
+            d = a + gr * (b - a)
+            fd = mean_nll(d)
+    raw = c if fc <= fd else d
+    posted = shrink_rho(float(raw), int(len(lh)), kappa=kappa, prior=prior)
+    posted = min(hi, max(lo, posted))
+    return float(posted), {
+        "status": "fit",
+        "n": int(len(lh)),
+        "raw": float(raw),
+        "lo": lo,
+        "mean_nll": mean_nll(raw),
+    }
+
+
+def l2_lambda(att_h, att_a, def_h, def_a, mu_h, mu_a, beta_h, beta_a, epsilon: float = 0.093):
+    """One match after a frozen opponent-strength slope. Labels are not an input."""
+    ah = max(att_h * (1.0 + beta_h * (def_a - 1.0)), 1e-3)
+    aa = max(att_a * (1.0 + beta_a * (def_h - 1.0)), 1e-3)
+    if epsilon == 0.0 or aa <= 0.0:
+        factor = 1.0
+    else:
+        factor = (ah / aa) ** epsilon
+    return max(mu_h * ah * def_a * factor, 1e-6), max(mu_a * aa * def_h / factor, 1e-6)

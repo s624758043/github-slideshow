@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import exp, lgamma, log
 
 from app.domain.poisson import ScoreMatrix
 from app.domain.settlement import (
@@ -120,6 +121,92 @@ def handicap_three_way_probs(
     tres = settle_handicap_three_way(proxy.home_goals, proxy.away_goals, line)
     probs[tres.value] += matrix.tail_prob
     return probs
+
+
+def markets_with_tail_mass(
+    lambda_home: float,
+    lambda_away: float,
+    rho: float = -0.05,
+    line: float = 0.0,
+    tol: float = 1e-8,
+) -> dict:
+    """1x2, total bands and handicap from the score cells themselves.
+
+    The leftover mass is reported as mass. It is not given to a proxy score.
+    The loop stops when that leftover is below ``tol``. ``handicap_three_way_probs``
+    is the older display path and still uses TailScoreProxy(9, 9).
+    """
+    width = 8
+    assigned = None
+    while width <= 60:
+        home = _pmf(lambda_home, width)
+        away = _pmf(lambda_away, width)
+        box = sum(home) * sum(away)
+        leftover = 1.0 - box
+        if leftover <= tol:
+            t00 = 1.0 - lambda_home * lambda_away * rho
+            t01 = 1.0 + lambda_home * rho
+            t10 = 1.0 + lambda_away * rho
+            t11 = 1.0 - rho
+            p00 = home[0] * away[0]
+            p01 = home[0] * away[1] if width >= 1 else 0.0
+            p10 = home[1] * away[0] if width >= 1 else 0.0
+            p11 = home[1] * away[1] if width >= 1 else 0.0
+            zeta = 1.0 + (t00 - 1.0) * p00 + (t01 - 1.0) * p01 + (t10 - 1.0) * p10 + (t11 - 1.0) * p11
+            one = {"H": 0.0, "D": 0.0, "A": 0.0}
+            bands = {"0-1": 0.0, "2-3": 0.0, "4+": 0.0}
+            handicap = {"H": 0.0, "D": 0.0, "A": 0.0}
+            for x, px in enumerate(home):
+                for y, py in enumerate(away):
+                    tau = 1.0
+                    if x == 0 and y == 0:
+                        tau = t00
+                    elif x == 0 and y == 1:
+                        tau = t01
+                    elif x == 1 and y == 0:
+                        tau = t10
+                    elif x == 1 and y == 1:
+                        tau = t11
+                    p = tau * px * py / zeta
+                    if x > y:
+                        one["H"] += p
+                    elif x < y:
+                        one["A"] += p
+                    else:
+                        one["D"] += p
+                    total = x + y
+                    if total <= 1:
+                        bands["0-1"] += p
+                    elif total <= 3:
+                        bands["2-3"] += p
+                    else:
+                        bands["4+"] += p
+                    margin = (x - y) + line
+                    if margin > 1e-9:
+                        handicap["H"] += p
+                    elif margin < -1e-9:
+                        handicap["A"] += p
+                    else:
+                        handicap["D"] += p
+            assigned = {
+                "one_x_two": one,
+                "total_bands": bands,
+                "handicap": handicap,
+                "unassigned_tail_mass": float(leftover),
+                "width": width,
+                "tail_is_a_score": False,
+                "proxy": "not used; TailScoreProxy(9, 9) stays on handicap_three_way_probs only",
+            }
+            break
+        width += 4
+    if assigned is None:
+        raise RuntimeError(f"score mass did not converge by width 60 at tol {tol}")
+    return assigned
+
+
+def _pmf(lam: float, limit: int) -> list[float]:
+    lam = max(lam, 1e-12)
+    return [exp(-lam + k * log(lam) - lgamma(k + 1)) for k in range(limit + 1)]
 
 
 def handicap_quarter_probs(matrix: ScoreMatrix, line: float) -> dict[str, float]:

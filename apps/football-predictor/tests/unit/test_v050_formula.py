@@ -891,6 +891,31 @@ def test_default_path_matches_044_constants() -> None:
     assert "未接" in ELO_EXISTING_MODULE_NOTE
 
 
+def test_new_markets_leave_tail_as_mass_and_keep_the_proxy() -> None:
+    from app.domain.markets import handicap_three_way_probs, markets_with_tail_mass
+
+    wide = markets_with_tail_mass(6.0, 3.8, rho=-0.05, line=-1.0, tol=1e-8)
+    assert wide["tail_is_a_score"] is False
+    assert wide["unassigned_tail_mass"] <= 1e-8
+    matrix = build_dixon_coles_matrix(6.0, 3.8, rho=-0.05, max_goals=8, compute_max=20)
+    proxy = handicap_three_way_probs(matrix, -1.0)
+    assert abs(proxy["H"] - wide["handicap"]["H"]) > 0.01
+
+
+def test_score_logp_does_not_clip_a_high_score() -> None:
+    from app.domain.poisson import dixon_coles_log_prob
+    from app.domain.v050_experiment import fit_rho
+
+    high = dixon_coles_log_prob(1.4, 1.1, 13, 2, -0.05)
+    clipped = dixon_coles_log_prob(1.4, 1.1, 12, 2, -0.05)
+    assert high != clipped
+    assert high < clipped
+    posted, info = fit_rho([1.2] * 40, [1.0] * 40, [1] * 40, [0] * 40)
+    assert info["n"] == 40
+    assert info["status"] == "fit"
+    assert posted <= 0.0
+
+
 def test_nine_cell_grid_matches_state_model_and_sums_to_one() -> None:
     from app.domain.htft import HTFT_KEYS
 

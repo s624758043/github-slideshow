@@ -141,6 +141,98 @@ def score_nll(joint, yh, ya) -> np.ndarray:
     return -np.log(np.clip(picked, 1e-15, 1.0))
 
 
+def _parity(histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venue_la, venue_ready, rho_used) -> dict:
+    """Same 12 selection matches for every arm, against predict()."""
+    from app.domain.probability_api import Experiment, HistoricalMatch, MatchSpec, predict
+    from app.domain.v050_experiment import fit_rho
+
+    idx = np.flatnonzero(sel)
+    step = max(1, len(idx) // 12)
+    sample = [int(i) for i in idx[::step][:12]]
+    max_base = 0.0
+    max_split = 0.0
+    split_compared = 0
+    split_blocked = 0
+    split_disagreed = 0
+    rho_checked = 0
+    rho_matches = 0
+    ids = []
+    for i in sample:
+        key = ident["key"][i]
+        day = int(dates[i])
+        year, month, dom = day // 10000, (day // 100) % 100, day % 100
+        league_id = f"{key[0]}|{key[1]}"
+        history = []
+        for row in histories[key].rows:
+            if int(row.ymd) >= day:
+                continue
+            ymd = int(row.ymd)
+            history.append(
+                HistoricalMatch(
+                    match_id=row.match_id,
+                    match_date=f"{ymd // 10000:04d}-{(ymd // 100) % 100:02d}-{ymd % 100:02d}",
+                    league_id=league_id,
+                    league=key[1],
+                    season=row.season,
+                    home_team=row.home,
+                    away_team=row.away,
+                    ft_home=int(row.hg),
+                    ft_away=int(row.ag),
+                    country=key[0],
+                )
+            )
+        fixture = MatchSpec(
+            match_id=ident["id"][i],
+            match_date=f"{year:04d}-{month:02d}-{dom:02d}",
+            league_id=league_id,
+            league=key[1],
+            season=ident["season"][i],
+            home_team=ident["home"][i],
+            away_team=ident["away"][i],
+            country=key[0],
+        )
+        got = predict(fixture, history)
+        max_base = max(max_base, abs(got.lambda_home - float(base_lh[i])), abs(got.lambda_away - float(base_la[i])))
+        split = predict(fixture, history, Experiment(experiment_id="venue-split", split_venue=True))
+        if not bool(venue_ready[i]):
+            split_blocked += 1
+            if split.probability_status != "NO_PROBABILITY":
+                split_disagreed += 1
+        else:
+            split_compared += 1
+            max_split = max(
+                max_split,
+                abs(split.lambda_home - float(venue_lh[i])),
+                abs(split.lambda_away - float(venue_la[i])),
+            )
+        month_start = (day // 100) * 100 + 1
+        prior = [
+            j
+            for j in range(len(dates))
+            if ident["key"][j] == key and int(dates[j]) < month_start and int(dates[j]) >= 20200101
+        ]
+        if len(prior) >= 30:
+            posted, info = fit_rho(
+                base_lh[prior], base_la[prior], feat["yh"][prior], feat["ya"][prior]
+            )
+            rho_checked += 1
+            if info["status"] == "fit" and abs(posted - float(rho_used[i])) <= 1e-8:
+                rho_matches += 1
+        ids.append(ident["id"][i])
+    return {
+        "n": len(sample),
+        "match_ids": ids,
+        "max_abs_lambda": max_base,
+        "max_abs_split_lambda": max_split if split_compared else None,
+        "split_compared": split_compared,
+        "split_blocked": split_blocked,
+        "split_disagreed": split_disagreed,
+        "rho_checked": rho_checked,
+        "rho_matches": rho_matches,
+        "command": "PYTHONNOUSERSITE=1 PYTHONPATH=backend python3 scripts/v050_walk_forward.py",
+    }
+
+
 def main() -> int:
     t0 = time.time()
     form2 = _load(FORM2_PATH, "jc20261215_form2")
@@ -160,7 +252,11 @@ def main() -> int:
     walk_season, _raw, _charts, _counts, shelved = wd.load_annotations()
     ident = wd.walk_identity(rows, walk_season)
     feat, _ll, _hit, gate, _delta = wd.reproduce(rows)
-    histories, chart_rows = recent.build_histories(rows, walk_season, shelved)
+    # Chart rows are history only when the file already marks them as the chart
+    # source, they have a score, and they are not A-League. A full-table score
+    # collision must not delete past history.
+    histories, chart_rows = recent.build_histories(rows, walk_season, set())
+    print(f"ignored_future_shelve={len(shelved)}", flush=True)
     n = len(feat["date"])
     records = recent.fill_mask(histories, feat, ident, np.ones(n, dtype=bool))
     stacked = wd.stack_queries(records)
@@ -231,14 +327,15 @@ def main() -> int:
     # single pre-registered cells which are scored on both windows now.
     family_points = defaultdict(list)
 
-    def add_grid(name, family, lh, la, rho=-0.05):
+    def add_grid(name, family, lh, la, rho=-0.05, take_extra=None):
         # selection only; exploratory filled later for the winner
         scored = grid.score_lambda(feat, lh, la, rho)
+        take = sel if take_extra is None else sel & take_extra
         item = {
             "name": name,
             "family": family,
             "selection": pack_metrics(
-                scored["ll"], scored["hit"], scored["ph"], scored["pd"], scored["pa"], feat["act"], None, base["ll"], sel
+                scored["ll"], scored["hit"], scored["ph"], scored["pd"], scored["pa"], feat["act"], None, base["ll"], take
             ),
             "exploratory": None,
             "_ll": scored["ll"],
@@ -250,6 +347,7 @@ def main() -> int:
             "_lh": lh,
             "_la": la,
             "scored_by": "jc20261217_v050_grid.score_lambda on pre-match λ; 1x2 log loss",
+            "_take": take,
         }
         cells.append(item)
         family_points[family].append(item)
@@ -265,9 +363,13 @@ def main() -> int:
     for epsilon, label in ((0.0, "epsilon-0"), (0.093, "epsilon-0093")):
         lh, la = grid.lambdas_from(store, arm270, 10.0, epsilon, False)
         add_grid(label, "epsilon", lh, la)
+    venue_ready = _same_venue_ready(histories, ident, dates)
     for split, label in ((False, "venue-both"), (True, "venue-split")):
         lh, la = grid.lambdas_from(store, arm270, 10.0, 0.093, split)
-        add_grid(label, "venue", lh, la)
+        if split:
+            add_grid(label, "venue", lh, la, take_extra=venue_ready)
+        else:
+            add_grid(label, "venue", lh, la)
 
     mu = store["mu"][:, arm270]
     mu_h = np.where(store["mu_h"][:, arm270] > 0, store["mu_h"][:, arm270], 1e-6)
@@ -307,7 +409,7 @@ def main() -> int:
     elo_metrics = _elo_family(histories, ident, feat, dates, sel, val, base["ll"])
     cells.extend(elo_metrics)
 
-    ht_metrics = _ht_family(ident, feat, dates, base_lh, base_la, MASTER, sel, val)
+    ht_metrics = _ht_family(ident, feat, dates, base_lh, base_la, MASTER, sel, val, histories)
     cells.extend(ht_metrics)
 
     # Winners: lowest selection log loss inside multi-point families.
@@ -322,8 +424,9 @@ def main() -> int:
         )
         local.evaluate(10.0, float(win["_rho"]), 1.0, lh=win["_lh"], la=win["_la"])
         nll = score_nll(local.joint, feat["yh"], feat["ya"])
+        explore = val & venue_ready if win["name"] == "venue-split" else val
         win["exploratory"] = pack_metrics(
-            win["_ll"], win["_hit"], win["_ph"], win["_pd"], win["_pa"], feat["act"], nll, base["ll"], val
+            win["_ll"], win["_hit"], win["_ph"], win["_pd"], win["_pa"], feat["act"], nll, base["ll"], explore
         )
         win["chosen_on_selection"] = True
 
@@ -363,6 +466,16 @@ def main() -> int:
             keep["score_metrics"] = cell["score_metrics"]
         return keep
 
+    venue_lh, venue_la = grid.lambdas_from(store, arm270, 10.0, 0.093, True)
+    parity = _parity(
+        histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venue_la, venue_ready, rho_used
+    )
+    print(
+        f"parity n={parity['n']} base={parity['max_abs_lambda']:.3e} "
+        f"split={parity['max_abs_split_lambda']} rho={parity['rho_matches']}/{parity['rho_checked']}",
+        flush=True,
+    )
+
     result = {
         "checked_at": shanghai_now(),
         "label": "exploratory",
@@ -392,6 +505,9 @@ def main() -> int:
         "family_winners": winners,
         "kish_summary": kish["summary"],
         "l2_coverage": l2_cover,
+        "chart_rule": "FOOTBALL_CHARTS_V2026.10 with a score, not A-League; future score collisions do not drop history",
+        "ignored_future_shelve": len(shelved),
+        "parity": parity,
         "cells": [public_cell(c) for c in cells],
         "elapsed_sec": time.time() - t0,
         "command": "PYTHONNOUSERSITE=1 PYTHONPATH=backend python3 scripts/v050_walk_forward.py",
@@ -523,6 +639,7 @@ def _kish_lambdas(histories, feat, ident, store, arm):
 
 
 def _opponent_l2(ident, feat, dates, parts, mu, mu_h, mu_a, l2_beta):
+    from app.domain.v050_experiment import l2_lambda
     att_h, def_h, att_a, def_a = parts
     n = len(dates)
     by_key = defaultdict(list)
@@ -571,17 +688,25 @@ def _opponent_l2(ident, feat, dates, parts, mu, mu_h, mu_a, l2_beta):
             for i in month:
                 bh = b_home.get(ident["home"][i], 0.0)
                 ba = b_away.get(ident["away"][i], 0.0)
-                ah = max(att_h[i] * (1.0 + bh * (def_a[i] - 1.0)), 1e-3)
-                aa = max(att_a[i] * (1.0 + ba * (def_h[i] - 1.0)), 1e-3)
-                factor = (ah / aa) ** 0.093
-                lh[i] = max(float(mu_h[i]) * ah * float(def_a[i]) * factor, 1e-6)
-                la[i] = max(float(mu_a[i]) * aa * float(def_h[i]) / factor, 1e-6)
+                lh[i], la[i] = l2_lambda(
+                    float(att_h[i]),
+                    float(att_a[i]),
+                    float(def_h[i]),
+                    float(def_a[i]),
+                    float(mu_h[i]),
+                    float(mu_a[i]),
+                    bh,
+                    ba,
+                )
                 covered += 1
     del beta
     return lh, la, {"month_freeze": "first day of each month, fit on earlier matches only", "adjusted_matches": covered, "prior_rows_seen": obs}
 
 
 def _monthly_rho(ident, feat, dates, lh, la, shrink_rho, tau_feasible, grid, prior):
+    from app.domain.v050_experiment import fit_rho
+
+    del shrink_rho, tau_feasible, grid
     n = len(dates)
     by_key = defaultdict(list)
     for i in range(n):
@@ -592,88 +717,63 @@ def _monthly_rho(ident, feat, dates, lh, la, shrink_rho, tau_feasible, grid, pri
     fallbacks = 0
     for idxs in by_key.values():
         for start, end in zip(months[:-1], months[1:]):
+            # Training rows are strictly before the month. The month itself,
+            # including any exploratory month, is not used to pick rho.
             prior_idx = [i for i in idxs if int(dates[i]) < start and int(dates[i]) >= 20200101]
             month = [i for i in idxs if start <= int(dates[i]) < end]
             if not month:
                 continue
-            if len(prior_idx) < 30:
+            posted, info = fit_rho(
+                lh[prior_idx],
+                la[prior_idx],
+                feat["yh"][prior_idx],
+                feat["ya"][prior_idx],
+                prior=prior,
+            )
+            if info["status"] != "fit":
                 fallbacks += 1
                 continue
-            best_rho = prior
-            best_ll = None
-            for rho in grid:
-                ok = []
-                for i in prior_idx:
-                    if tau_feasible(float(lh[i]), float(la[i]), float(rho)):
-                        ok.append(i)
-                if len(ok) < 30:
-                    continue
-                # score NLL proxy: use 1x2 engine loss as a cheap stand-in only
-                # if full score NLL is computed in batch below.
-                take = np.array(ok)
-                # defer: compute with a compact poisson NLL
-                nll = _fast_score_nll(lh[take], la[take], feat["yh"][take], feat["ya"][take], float(rho))
-                mean = float(nll.mean())
-                if best_ll is None or mean < best_ll:
-                    best_ll = mean
-                    best_rho = float(rho)
-            posted = shrink_rho(best_rho, len(prior_idx))
             fits += 1
             for i in month:
                 rho_used[i] = posted
-    return lh, la, rho_used, {"fits": fits, "fallbacks_under_30": fallbacks, "freeze": "month start, λ from pre-match features"}
+    return lh, la, rho_used, {
+        "fits": fits,
+        "fallbacks_under_30": fallbacks,
+        "freeze": "month start; analytical score logP; golden section; no 0..12 clip; exploratory rows are not in the fit",
+    }
 
 
-def _fast_score_nll(lh, la, yh, ya, rho):
-    # Independent Poisson plus the four-cell tau, renormalized on 0..12 for speed.
-    g = 13
-    xs = np.arange(g)
-    logfact = np.cumsum(np.log(np.maximum(xs, 1)))
-    logfact[0] = 0.0
-    px = np.exp(-lh[:, None] + xs * np.log(np.maximum(lh, 1e-6))[:, None] - logfact)
-    py = np.exp(-la[:, None] + xs * np.log(np.maximum(la, 1e-6))[:, None] - logfact)
-    joint = px[:, :, None] * py[:, None, :]
-    t00 = np.maximum(1.0 - lh * la * rho, 0.0)
-    t01 = np.maximum(1.0 + lh * rho, 0.0)
-    t10 = np.maximum(1.0 + la * rho, 0.0)
-    t11 = max(1.0 - rho, 0.0)
-    joint[:, 0, 0] *= t00
-    joint[:, 0, 1] *= t01
-    joint[:, 1, 0] *= t10
-    joint[:, 1, 1] *= t11
-    total = joint.sum(axis=(1, 2))
-    total = np.maximum(total, 1e-15)
-    yh_i = np.clip(yh.astype(int), 0, g - 1)
-    ya_i = np.clip(ya.astype(int), 0, g - 1)
-    picked = joint[np.arange(len(lh)), yh_i, ya_i] / total
-    return -np.log(np.clip(picked, 1e-15, 1.0))
+def _score_varying_rho(grid, feat, lh, la, rho_used, prior=-0.05):
+    from app.domain.poisson import dixon_coles_log_prob
 
-
-def _score_varying_rho(grid, feat, lh, la, rho_used):
+    bound = np.maximum(-1.0 / np.maximum(lh, 1e-6), -1.0 / np.maximum(la, 1e-6))
+    apply = np.where(rho_used > bound, rho_used, prior)
     ll = np.zeros(len(lh))
     hit = np.zeros(len(lh), dtype=bool)
     ph = np.zeros(len(lh))
     pd = np.zeros(len(lh))
     pa = np.zeros(len(lh))
-    nll = np.zeros(len(lh))
-    # group by rounded rho
-    keys = np.round(rho_used, 5)
+    nll = np.full(len(lh), np.nan)
+    keys = np.round(apply, 8)
     for rho in np.unique(keys):
         take = np.flatnonzero(keys == rho)
         scored = grid.score_lambda(feat, lh, la, float(rho))
-        # score_lambda scores EVERY row; copy the take rows
         ll[take] = scored["ll"][take]
         hit[take] = scored["hit"][take]
         ph[take] = scored["ph"][take]
         pd[take] = scored["pd"][take]
         pa[take] = scored["pa"][take]
-        local = grid.FIT.Engine(
-            {"yh": feat["yh"], "ya": feat["ya"], "act": feat["act"], "abin": feat["abin"]}
-        )
-        local.evaluate(10.0, float(rho), 1.0, lh=lh, la=la)
-        nll_all = score_nll(local.joint, feat["yh"], feat["ya"])
-        nll[take] = nll_all[take]
-    return {"ll": ll, "hit": hit, "ph": ph, "pd": pd, "pa": pa, "nll": nll}
+        log_p = dixon_coles_log_prob(lh[take], la[take], feat["yh"][take], feat["ya"][take], float(rho))
+        nll[take] = np.where(np.isfinite(log_p), -log_p, np.nan)
+    return {
+        "ll": ll,
+        "hit": hit,
+        "ph": ph,
+        "pd": pd,
+        "pa": pa,
+        "nll": nll,
+        "tau_fallbacks": int((apply != rho_used).sum()),
+    }
 
 
 def _elo_family(histories, ident, feat, dates, sel, val, base_ll):
@@ -721,8 +821,11 @@ def _elo_family(histories, ident, feat, dates, sel, val, base_ll):
 def _elo_pack(ll, ph, pd, pa, act, base_ll, take):
     take = take & np.isfinite(ph)
     if int(take.sum()) < 2:
-        return {"n": int(take.sum())}
-    return pack_metrics(ll, np.zeros(len(ll), dtype=bool), ph, pd, pa, act, None, base_ll, take)
+        return {"n": int(take.sum()), "interval_hits": None, "interval_rate": None}
+    packed = pack_metrics(ll, np.zeros(len(ll), dtype=bool), ph, pd, pa, act, None, base_ll, take)
+    packed["interval_hits"] = None
+    packed["interval_rate"] = None
+    return packed
 
 
 def _replay_elo(hist, ident, key, gamma, k_factor, home_points, draw_slope, ph, pd, pa, id_to_i):
@@ -774,6 +877,28 @@ def _replay_elo(hist, ident, key, gamma, k_factor, home_points, draw_slope, ph, 
             played += 1
 
 
+def _same_venue_ready(histories, ident, dates) -> np.ndarray:
+    """Both teams have at least three earlier same-venue rows. Matches predict()."""
+    ready = np.zeros(len(dates), dtype=bool)
+    by_key = defaultdict(list)
+    for i in range(len(dates)):
+        by_key[ident["key"][i]].append(i)
+    for key, idxs in by_key.items():
+        hist = histories[key]
+        home_n: dict[str, int] = defaultdict(int)
+        away_n: dict[str, int] = defaultdict(int)
+        cursor = 0
+        rows = hist.rows
+        for i in sorted(idxs, key=lambda i: int(dates[i])):
+            day = int(dates[i])
+            while cursor < len(rows) and int(rows[cursor].ymd) < day:
+                home_n[rows[cursor].home] += 1
+                away_n[rows[cursor].away] += 1
+                cursor += 1
+            ready[i] = home_n[ident["home"][i]] >= 3 and away_n[ident["away"][i]] >= 3
+    return ready
+
+
 def _poisson_1x2(lh, la, max_goals: int = 12):
     import math
 
@@ -801,7 +926,7 @@ def _nine_metrics(nll, hit, take) -> dict:
     }
 
 
-def _ht_family(ident, feat, dates, lh, la, master, sel, val):
+def _ht_family(ident, feat, dates, lh, la, master, sel, val, histories=None):
     import csv
 
     from app.domain.htft import HTFT_KEYS
@@ -841,24 +966,51 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val):
     alpha_h = np.zeros(n)
     alpha_a = np.zeros(n)
     target_set = set(int(i) for i in np.flatnonzero((sel | val) & valid))
+    # Same gate as predict(): 30 earlier rows with a half-time score that does
+    # not exceed the full-time score. Alpha is the unweighted ratio, not a
+    # decayed weight sum.
+    league_rows: dict = {}
+    if histories is not None:
+        for key, hist in histories.items():
+            seq = []
+            for row in hist.rows:
+                item = raw.get(row.match_id)
+                if item is None or item[0] > item[2] or item[1] > item[3]:
+                    continue
+                seq.append((int(row.ymd), item))
+            seq.sort()
+            league_rows[key] = seq
     for idxs in by_key.values():
         for pos, i in enumerate(idxs):
             if i not in target_set:
                 continue
-            sw = sh = sa = sfh = sfa = 0.0
             day = int(dates[i])
-            for j in idxs[:pos]:
-                gap = _ymd_gap(int(dates[j]), day)
-                if gap < 1:
-                    continue
-                weight = 2.0 ** (-gap / 270.0)
-                hth, hta, fth, fta = own[j]
-                sw += weight
-                sh += weight * hth
-                sa += weight * hta
-                sfh += weight * fth
-                sfa += weight * fta
-            if sw < 30.0 or sfh <= 0.0 or sfa <= 0.0:
+            sh = sa = sfh = sfa = 0.0
+            count = 0
+            source = league_rows.get(ident["key"][i]) if league_rows else None
+            if source is None:
+                for j in idxs[:pos]:
+                    if int(dates[j]) >= day:
+                        continue
+                    hth, hta, fth, fta = own[j]
+                    if hth > fth or hta > fta:
+                        continue
+                    count += 1
+                    sh += hth
+                    sa += hta
+                    sfh += fth
+                    sfa += fta
+            else:
+                for ymd, item in source:
+                    if ymd >= day:
+                        break
+                    hth, hta, fth, fta = item
+                    count += 1
+                    sh += hth
+                    sa += hta
+                    sfh += fth
+                    sfa += fta
+            if count < 30 or sfh <= 0.0 or sfa <= 0.0:
                 continue
             qualified[i] = True
             alpha_h[i] = min(0.60, max(0.30, sh / sfh))
@@ -917,7 +1069,7 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val):
         "exploratory_valid_ht": int((val & valid).sum()),
         "scored_same_matches": int(len(use)),
         "invalid_ht_excluded": int(((sel | val) & has_label & ~valid).sum()),
-        "note": "nine-cell NLL and hit; full-time marginal is not the scored loss",
+        "note": "nine-cell NLL; gate is 30 earlier valid half-time rows, the same count the interface uses",
     }
     cells = []
     for name, nll, hit, state in (
@@ -1004,7 +1156,16 @@ def render(result: dict) -> str:
     lines.append("")
     lines.append(f"完整分箱和覆盖在 `{OUT_JSON}`。校准分箱没有贴进正文。")
     lines.append("")
-    lines.append("Elo 行是同一套日期回放上的独立评分，没有比分 NLL，也没有总进球区间。胜平负格子走 `score_lambda`。ρ 的搜索网格是 0..12，打分用记下的 ρ。")
+    parity = result.get("parity") or {}
+    if parity:
+        lines.append(
+            f"同一批 {parity.get('n')} 场对过公共 `predict`：基线 λ 最大差 {parity.get('max_abs_lambda')}，"
+            f"分 venue 可比 {parity.get('split_compared')} 场、最大差 {parity.get('max_abs_split_lambda')}，"
+            f"无同场样本而两边都拒绝 {parity.get('split_blocked')} 场（不一致 {parity.get('split_disagreed')}）。"
+            f"ρ 用同一训练队列复核 {parity.get('rho_matches')}/{parity.get('rho_checked')}。"
+        )
+        lines.append("")
+    lines.append("Elo 与泊松门槛无关，用同一批更早的联赛行。没有总进球区间。胜平负格子走 `score_lambda`。ρ 在全体训练行都可行的区间里做黄金分割，不裁大比分，探索段不重选。")
     lines.append("")
     lines.append("## 半全场九格")
     lines.append("")
@@ -1048,7 +1209,7 @@ def render(result: dict) -> str:
         lines.append(
             f"覆盖：选择段 {cover.get('selection_matches')} 场里有效半场 {cover.get('selection_valid_ht')}，"
             f"探索段 {cover.get('exploratory_matches')} 场里有效半场 {cover.get('exploratory_valid_ht')}，"
-            f"权重和达到 30 并完成九格的同场数 {cover.get('scored_same_matches')}。"
+            f"有效半场满 30 场并完成九格的同场数 {cover.get('scored_same_matches')}。"
             f"半场进球超过全场而剔除的场 {cover.get('invalid_ht_excluded')}。"
         )
     lines.append("")

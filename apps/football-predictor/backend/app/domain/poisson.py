@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import exp, factorial
+from math import exp, factorial, lgamma
 from typing import Iterable
 
 import numpy as np
@@ -101,3 +101,54 @@ def build_dixon_coles_matrix(
         tail_prob=tail,
         full_grid=full,
     )
+
+
+def dixon_coles_log_prob(lambda_home, lambda_away, home_goals, away_goals, rho: float):
+    """Log probability of the actual score.
+
+    Independent Poisson log pmf, plus log tau on the four low cells. Every
+    other cell has tau 1. The normalizer is the closed form that adds those
+    four corrections to 1, so a large score is not moved onto a smaller grid.
+    """
+    import numpy as np
+
+    lh = np.asarray(lambda_home, dtype=np.float64)
+    la = np.asarray(lambda_away, dtype=np.float64)
+    yh = np.asarray(home_goals)
+    ya = np.asarray(away_goals)
+    scalar = lh.ndim == 0
+    lh = np.atleast_1d(lh)
+    la = np.atleast_1d(la)
+    yh = np.atleast_1d(yh).astype(np.int64)
+    ya = np.atleast_1d(ya).astype(np.int64)
+    rho = float(rho)
+
+    def log_pmf(k, lam):
+        lam = np.maximum(lam, 1e-12)
+        kf = k.astype(np.float64)
+        log_fact = np.array([lgamma(int(v) + 1) for v in k.ravel()], dtype=np.float64).reshape(k.shape)
+        return -lam + kf * np.log(lam) - log_fact
+
+    def pmf_at(k, lam):
+        return np.exp(log_pmf(np.full(lam.shape, k, dtype=np.int64), lam))
+
+    p00 = pmf_at(0, lh) * pmf_at(0, la)
+    p01 = pmf_at(0, lh) * pmf_at(1, la)
+    p10 = pmf_at(1, lh) * pmf_at(0, la)
+    p11 = pmf_at(1, lh) * pmf_at(1, la)
+    t00 = 1.0 - lh * la * rho
+    t01 = 1.0 + lh * rho
+    t10 = 1.0 + la * rho
+    t11 = 1.0 - rho
+    feasible = (t00 > 0.0) & (t01 > 0.0) & (t10 > 0.0) & (t11 > 0.0)
+    zeta = 1.0 + (t00 - 1.0) * p00 + (t01 - 1.0) * p01 + (t10 - 1.0) * p10 + (t11 - 1.0) * p11
+    tau = np.ones(lh.shape, dtype=np.float64)
+    tau = np.where((yh == 0) & (ya == 0), t00, tau)
+    tau = np.where((yh == 0) & (ya == 1), t01, tau)
+    tau = np.where((yh == 1) & (ya == 0), t10, tau)
+    tau = np.where((yh == 1) & (ya == 1), t11, tau)
+    log_p = np.log(np.maximum(tau, 1e-15)) + log_pmf(yh, lh) + log_pmf(ya, la) - np.log(np.maximum(zeta, 1e-15))
+    log_p = np.where(feasible, log_p, -np.inf)
+    if scalar:
+        return float(log_p[0])
+    return log_p

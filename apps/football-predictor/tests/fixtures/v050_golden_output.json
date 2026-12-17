@@ -1069,7 +1069,8 @@
     },
     "compatibility": [
       "Default replay is match_date only: a row enters when its match_date is an earlier calendar day. kickoff_at is not a completion time.",
-      "The master table has no completed_at. Replaying it is a date replay and stays exploratory.",
+      "Without result_available_at, a row has no known visibility time. The default path is date exploration only and is not a claim that the score was knowable before kickoff.",
+      "Strict mode never falls back to the date when a clock is present. A late, equal, invalid, naive, or kickoff-proxy stamp is rejected.",
       "Strict mode accepts a same-day row only when completed_at and the fixture kickoff are both timezone-aware and completed_at is earlier. Kickoff, kickoff+90 and kickoff+120 are not completion.",
       "Naive timestamps and mixed zones are excluded. The source match_date is not a verified venue day or UTC day.",
       "Service League rows have no country, so two countries that share league_id are one pool.",

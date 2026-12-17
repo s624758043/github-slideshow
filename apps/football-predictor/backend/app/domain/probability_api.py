@@ -10,8 +10,8 @@ is accepted.
 Strict completed-time filtering is an experiment. It does not change the
 default path. PredictMatch is not imported and is left as it is.
 
-Elo is not emitted. The production service does not compute it. A structural
-helper exists for golden checks and is not called by ``predict``.
+Elo is an independent replay on the same filtered rows. PredictMatch does
+not emit it. A missing team stays empty.
 """
 
 from __future__ import annotations
@@ -88,6 +88,7 @@ class HistoricalMatch:
     completed_at: Optional[str] = None
     ht_home: Optional[int] = None
     ht_away: Optional[int] = None
+    result_available_at: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,7 @@ class Experiment:
     rho: float = RHO_DEFAULT
     split_venue: bool = False
     split_alpha: bool = False
+    elo_gamma: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -265,6 +267,19 @@ class _Used:
     reason: str
 
 
+def _clock_verdict(stamp: Optional[str], cutoff: Optional[str], row_kickoff: Optional[str]) -> str:
+    """``absent`` when the field is empty. Otherwise ``proven`` or ``rejected``.
+
+    A present stamp that is late, equal to the cutoff, unparsable, naive, or
+    a kickoff proxy is rejected. It is not turned back into a date admission.
+    """
+    if stamp is None or stamp == "":
+        return "absent"
+    if _proven_before(stamp, cutoff, row_kickoff):
+        return "proven"
+    return "rejected"
+
+
 def _select(match: MatchSpec, rows: Sequence[HistoricalMatch], strict: bool) -> list[_Used]:
     chosen: list[_Used] = []
     for row in rows:
@@ -274,18 +289,20 @@ def _select(match: MatchSpec, rows: Sequence[HistoricalMatch], strict: bool) -> 
             if _gap_days(row.match_date, match.match_date) is not None:
                 chosen.append(_Used(row, None, "earlier_match_date"))
             continue
-        if _proven_before(row.completed_at, match.kickoff_at, row.kickoff_at):
-            if row.match_date and match.match_date and row.match_date > match.match_date:
-                continue
-            if row.match_date == match.match_date:
-                chosen.append(_Used(row, 1.0, "same_day_completed_before_kickoff"))
-            elif _gap_days(row.match_date, match.match_date) is not None:
-                chosen.append(_Used(row, None, "completed_before_kickoff"))
-            elif not row.match_date:
-                chosen.append(_Used(row, 1.0, "completed_before_kickoff_no_date"))
+        stamps = [row.completed_at, row.result_available_at]
+        present = [stamp for stamp in stamps if stamp]
+        if not present:
             continue
-        if _gap_days(row.match_date, match.match_date) is not None:
-            chosen.append(_Used(row, None, "earlier_match_date_unproven_clock"))
+        if any(_clock_verdict(stamp, match.kickoff_at, row.kickoff_at) != "proven" for stamp in present):
+            continue
+        if row.match_date and match.match_date and row.match_date > match.match_date:
+            continue
+        if row.match_date == match.match_date:
+            chosen.append(_Used(row, 1.0, "same_day_completed_before_kickoff"))
+        elif _gap_days(row.match_date, match.match_date) is not None:
+            chosen.append(_Used(row, None, "visible_before_kickoff"))
+        elif not row.match_date:
+            chosen.append(_Used(row, 1.0, "visible_before_kickoff_no_date"))
     chosen.sort(key=lambda item: (item.row.match_date or "", item.row.match_id))
     return chosen
 
@@ -307,7 +324,10 @@ def _alphas(used: Sequence[_Used], split: bool) -> Optional[tuple[float, float]]
     rows = [
         item.row
         for item in used
-        if item.row.ht_home is not None and item.row.ht_away is not None
+        if item.row.ht_home is not None
+        and item.row.ht_away is not None
+        and item.row.ht_home <= item.row.ft_home
+        and item.row.ht_away <= item.row.ft_away
     ]
     if len(rows) < MIN_HT:
         return None
@@ -366,7 +386,7 @@ def _team_count(used: Sequence[_Used], team: str, venue: Optional[str]) -> int:
     return total
 
 
-def _independent_elo(used: Sequence[_Used], match: MatchSpec):
+def _independent_elo(used: Sequence[_Used], match: MatchSpec, gamma: float = 1.0):
     """Replay the filtered rows. Same-day rows already admitted are finished before the fixture."""
     rating: dict[str, float] = {}
     seen: set[str] = set()
@@ -387,9 +407,11 @@ def _independent_elo(used: Sequence[_Used], match: MatchSpec):
         while index < len(rows) and rows[index].match_date == day:
             group.append(rows[index])
             index += 1
-        if any(season_first.get(canonical_season_name(match.league, row.season)) == day for row in group):
+        if gamma != 1.0 and any(
+            season_first.get(canonical_season_name(match.league, row.season)) == day for row in group
+        ):
             for team in list(seen):
-                rating[team] = 1500.0 + 1.0 * (rating[team] - 1500.0)
+                rating[team] = 1500.0 + gamma * (rating[team] - 1500.0)
         for row in group:
             rating.setdefault(row.home_team, 1500.0)
             rating.setdefault(row.away_team, 1500.0)
@@ -484,7 +506,8 @@ def predict(
     }
     compatibility = [
         "Default replay is match_date only: a row enters when its match_date is an earlier calendar day. kickoff_at is not a completion time.",
-        "The master table has no completed_at. Replaying it is a date replay and stays exploratory.",
+        "Without result_available_at, a row has no known visibility time. The default path is date exploration only and is not a claim that the score was knowable before kickoff.",
+        "Strict mode never falls back to the date when a clock is present. A late, equal, invalid, naive, or kickoff-proxy stamp is rejected.",
         "Strict mode accepts a same-day row only when completed_at and the fixture kickoff are both timezone-aware and completed_at is earlier. Kickoff, kickoff+90 and kickoff+120 are not completion.",
         "Naive timestamps and mixed zones are excluded. The source match_date is not a verified venue day or UTC day.",
         "Service League rows have no country, so two countries that share league_id are one pool.",
@@ -515,11 +538,13 @@ def predict(
     n_league = len(used)
     n_home = _team_count(used, match.home_team, "home" if split_venue else None)
     n_away = _team_count(used, match.away_team, "away" if split_venue else None)
+    # Elo uses this same earlier-league list whether or not the Poisson gate passes.
+    gamma = experiment.elo_gamma if experiment else 1.0
+    elo_h, elo_a, elo_p = _independent_elo(used, match, gamma)
+    base.elo_home_rating = elo_h
+    base.elo_away_rating = elo_a
+    base.elo_1x2 = elo_p
     if n_league < MIN_LEAGUE or n_home < MIN_TEAM or n_away < MIN_TEAM:
-        elo_h, elo_a, elo_p = _independent_elo(used, match)
-        base.elo_home_rating = elo_h
-        base.elo_away_rating = elo_a
-        base.elo_1x2 = elo_p
         return base
 
     starts = [
@@ -529,15 +554,6 @@ def predict(
     ]
     starts.append((canonical_season_name(match.league, match.season), match.match_date))
     window = set(open_seasons(tuple(starts), match.match_date, SEASON_WINDOW))
-    windowed = [
-        item
-        for item in used
-        if item.row.match_date and canonical_season_name(match.league, item.row.season) in window
-    ]
-    elo_h, elo_a, elo_p = _independent_elo(windowed, match)
-    base.elo_home_rating = elo_h
-    base.elo_away_rating = elo_a
-    base.elo_1x2 = elo_p
     weighted_rows = []
     weights: list[float] = []
     for item in used:

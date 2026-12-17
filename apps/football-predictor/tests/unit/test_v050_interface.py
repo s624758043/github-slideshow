@@ -325,6 +325,116 @@ def test_evaluate_is_separate_and_has_no_stake() -> None:
     assert bundle.elo_1x2 is not None
 
 
+def test_strict_rejects_a_late_or_equal_clock_instead_of_using_the_date() -> None:
+    module = _loader()
+    match, rows = module.build_case()
+    late = []
+    for row in rows:
+        if row.match_date >= match.match_date:
+            late.append(row)
+            continue
+        late.append(
+            HistoricalMatch(
+                match_id=row.match_id,
+                match_date=row.match_date,
+                league_id=row.league_id,
+                league=row.league,
+                season=row.season,
+                home_team=row.home_team,
+                away_team=row.away_team,
+                ft_home=row.ft_home,
+                ft_away=row.ft_away,
+                country=row.country,
+                kickoff_at="2024-09-01T12:00:00+00:00",
+                completed_at="2024-09-20T19:00:00+00:00",
+                result_available_at="2024-09-20T19:00:00+00:00",
+            )
+        )
+    out = predict(match, late, Experiment(experiment_id="late-clock", strict_completed=True))
+    used = {item["match_id"] for item in out.history_used}
+    assert "h00" not in used
+    assert "same-day" in used
+
+
+def test_result_available_at_must_be_before_kickoff() -> None:
+    module = _loader()
+    match, rows = module.build_case()
+    stamped = []
+    for row in rows:
+        if row.match_id != "same-day":
+            stamped.append(row)
+            continue
+        stamped.append(
+            HistoricalMatch(
+                match_id=row.match_id,
+                match_date=row.match_date,
+                league_id=row.league_id,
+                league=row.league,
+                season=row.season,
+                home_team=row.home_team,
+                away_team=row.away_team,
+                ft_home=row.ft_home,
+                ft_away=row.ft_away,
+                kickoff_at=row.kickoff_at,
+                completed_at=row.completed_at,
+                result_available_at="2024-09-20T18:30:00+00:00",
+            )
+        )
+    hidden = predict(match, stamped, Experiment(experiment_id="late-visible", strict_completed=True))
+    assert "same-day" not in {item["match_id"] for item in hidden.history_used}
+    early = []
+    for row in stamped:
+        if row.match_id != "same-day":
+            early.append(row)
+            continue
+        early.append(
+            HistoricalMatch(
+                match_id=row.match_id,
+                match_date=row.match_date,
+                league_id=row.league_id,
+                league=row.league,
+                season=row.season,
+                home_team=row.home_team,
+                away_team=row.away_team,
+                ft_home=row.ft_home,
+                ft_away=row.ft_away,
+                kickoff_at=row.kickoff_at,
+                completed_at=row.completed_at,
+                result_available_at="2024-09-20T16:00:00+00:00",
+            )
+        )
+    shown = predict(match, early, Experiment(experiment_id="early-visible", strict_completed=True))
+    assert "same-day" in {item["match_id"] for item in shown.history_used}
+
+
+def test_elo_ignores_the_poisson_gate_and_venue_switch() -> None:
+    module = _loader()
+    match, rows = module.build_case()
+    both = predict(match, rows)
+    split = predict(match, rows, Experiment(experiment_id="venue", split_venue=True))
+    assert both.elo_1x2 == split.elo_1x2
+    assert both.elo_home_rating == split.elo_home_rating
+    short = predict(
+        MatchSpec(
+            match_id="short",
+            match_date=match.match_date,
+            league_id=match.league_id,
+            league=match.league,
+            season=match.season,
+            home_team="Never Home",
+            away_team=match.away_team,
+            country=match.country,
+            kickoff_at=match.kickoff_at,
+        ),
+        rows,
+    )
+    # The away side has a history. The missing home side keeps the 1x2 empty,
+    # and the away rating is the same number the full match used for that team.
+    assert short.probability_status == "NO_PROBABILITY"
+    assert short.elo_1x2 is None
+    assert short.elo_away_rating == both.elo_away_rating
+
+
 def test_elo_stays_empty_when_a_team_is_unseen() -> None:
     module = _loader()
     match, rows = module.build_case()
