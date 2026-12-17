@@ -107,6 +107,61 @@ def test_htft_absent_from_generic_api(tmp_path):
         phase2.public_forecast(private_root, lock, key)
 
 
+def test_htft_absent_from_shared_settlements(tmp_path):
+    run, landing, trust, qualified, lock, private_root, target, issue = _prepare(tmp_path)
+    post = issue + timedelta(hours=6)
+    stage(landing, trust, "settlement", post, results=[result(target, (2, 1), (1, 0))])
+    phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=post)
+    phase2.results(run, lock, lambda: post, qualified)
+    _assert_ordinary_tree(run / "settlements")
+    with storage.state(run, readonly=True) as db:
+        stored = "\n".join(body for (body,) in db.execute("SELECT body FROM batches"))
+    for marker in MARKERS:
+        assert marker.decode() not in stored
+    assert (private_root / "forecasts/index").is_dir()
+    assert not private_root.is_relative_to(run)
+
+
+def test_htft_absent_from_ordinary_seals(tmp_path, monkeypatch):
+    small = phase2.load_policy()
+    for line in small["lines"]:
+        small["lines"][line] = {"matches": 1, "leagues": 1, "months": 1}
+    monkeypatch.setattr(phase2, "load_policy", lambda: small)
+    run, landing, trust, qualified, lock, private_root, target, issue = _prepare(tmp_path)
+    post = issue + timedelta(hours=6)
+    stage(landing, trust, "seal", post, results=[result(target, (2, 1), (1, 0))])
+    phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=post)
+    counts = phase2.results(run, lock, lambda: post, qualified)["counts"]
+    assert counts.get("sealed_hda") == counts.get("sealed_score") == counts.get("sealed_totals") == 1
+    assert "sealed_htft" not in counts
+    seals = sorted(path.stem for path in (run / "manifests/line_seals").glob("*.json"))
+    assert seals == ["hda", "score", "totals"]
+    _assert_ordinary_tree(run / "manifests/line_seals")
+    _assert_ordinary_tree(run / "ledger/seals")
+    _assert_ordinary_tree(run / "evaluations")
+    assert list((private_root / "forecasts/index").glob("*.json"))
+
+
+def test_htft_absent_from_ordinary_logs(tmp_path):
+    run, _, _, qualified, lock, private_root, _, issue = _prepare(tmp_path)
+    report = phase2.evaluate(run, lock, qualified)
+    storage.audit(run, "predict", issue, "SUCCEEDED", {"counts": {"frozen": 1}})
+    storage.audit(run, "evaluate", issue, "SUCCEEDED", {
+        "lines": {name: {"status": line["status"], "observed": line["observed"]}
+                  for name, line in report["lines"].items()},
+        "formal_sample_count": report["formal_sample_count"],
+    })
+    storage.audit(run, "predict", issue, "FAILED", {"reason": "PHASE2_NO_ACCEPTED_FIXTURE_BATCH", "type": "ValueError"})
+    for folder in ("events", "alerts"):
+        files = list((run / "ledger" / folder).rglob("*.json"))
+        assert files
+        for path in files:
+            for marker in MARKERS:
+                assert marker not in path.read_bytes()
+    assert (private_root / "forecasts/index").is_dir()
+    assert not any(path.is_relative_to(run) for path in private_root.rglob("*"))
+
+
 def test_htft_absent_from_generic_exports(tmp_path):
     run, landing, trust, qualified, lock, _, target, issue = _prepare(tmp_path)
     post = issue + timedelta(hours=6)

@@ -4,12 +4,27 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 FROZEN = "005b732e98a7ae48549d7c41ebe1f1b443a28f70"
+CANDIDATE_SCHEMA = "rc050-candidate-gate-register-v1"
+CODE_ISOLATION = "HTFT-CODE-ISOLATION"
+OPERATIONAL_SECURITY = "HTFT-OPERATIONAL-SECURITY"
+REPO = Path(__file__).resolve().parents[3]
+CODE_PATHS = (
+    "apps/football-predictor/backend/app/application/rc050_htft_access.py",
+    "apps/football-predictor/backend/app/application/rc050_htft_private.py",
+    "apps/football-predictor/backend/app/application/rc050_phase2.py",
+    "apps/football-predictor/backend/app/application/rc050_phase2_storage.py",
+)
+PRODUCTION_PATHS = (
+    "apps/football-predictor/backend/app/application/predict.py",
+    "apps/football-predictor/backend/app/domain",
+)
 ROLES = ("fixtures", "predict", "results", "quality", "evaluate", "sync")
 HEALTH = dict(zip(ROLES, (36, 3, 36, 6, 36, 6), strict=True))
 STATUSES = {"MISSING", "PENDING", "VERIFIED", "REJECTED"}
@@ -265,29 +280,104 @@ def _check(requirement, c, evidence, candidate, now):
     ))
 
 
-def review(pack, *, evidence_root=None, trusted_sha=None, candidate=FROZEN, now=None):
+def _git(args):
+    completed = subprocess.run(["git", "-C", str(REPO), *args], check=False, capture_output=True)
+    if completed.returncode != 0:
+        raise subprocess.CalledProcessError(completed.returncode, args, completed.stdout, completed.stderr)
+    return completed.stdout
+
+
+def observe_commit(rev, production_baseline):
+    """Read a commit's identity. This does not check out or write."""
+    commit = _git(["rev-parse", "--verify", f"{rev}^{{commit}}"]).decode().strip()
+    parent = _git(["rev-parse", "--verify", f"{commit}^"]).decode().strip()
+    protocol = _git(["cat-file", "blob", f"{commit}:apps/football-predictor/configs/protocols/v050-rc-phase2.v1.json"])
+    manifest = {}
+    for rel in CODE_PATHS:
+        manifest[rel] = hashlib.sha256(_git(["cat-file", "blob", f"{commit}:{rel}"])).hexdigest()
+    encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    compared = subprocess.run(
+        ["git", "-C", str(REPO), "diff", "--exit-code", production_baseline, commit, "--", *PRODUCTION_PATHS],
+        check=False, capture_output=True)
+    if compared.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(compared.returncode, "git diff", compared.stdout, compared.stderr)
+    return {"commit": commit, "parent": parent, "protocol_sha256": hashlib.sha256(protocol).hexdigest(),
+            "production_baseline": production_baseline, "production_tree_unchanged": compared.returncode == 0,
+            "code_sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def _candidate_header(doc, candidate, observation):
+    issues = []
+    if doc.get("target_commit") != candidate:
+        issues.append("commit_target_mismatch")
+    if not _hex(doc.get("parent_commit"), COMMIT):
+        issues.append("parent_commit_invalid")
+    if not _hex(doc.get("phase2_protocol_sha256")) or not _hex(doc.get("code_sha256")):
+        issues.append("recorded_digest_invalid")
+    if not _hex(doc.get("production_baseline"), COMMIT):
+        issues.append("production_baseline_invalid")
+    if list(doc.get("formal_launch_requirements") or []) != list(REQUIREMENTS):
+        issues.append("formal_launch_requirements_mismatch")
+    if not observation:
+        issues.append("commit_observation_missing")
+    elif observation.get("error"):
+        issues.append(observation["error"])
+    else:
+        if observation.get("commit") != doc.get("target_commit"):
+            issues.append("commit_target_mismatch")
+        if observation.get("parent") != doc.get("parent_commit"):
+            issues.append("parent_commit_mismatch")
+        if observation.get("protocol_sha256") != doc.get("phase2_protocol_sha256"):
+            issues.append("protocol_hash_mismatch")
+        if observation.get("production_baseline") != doc.get("production_baseline"):
+            issues.append("production_baseline_mismatch")
+        if observation.get("production_tree_unchanged") is not True:
+            issues.append("production_baseline_drift")
+        if observation.get("code_sha256") != doc.get("code_sha256"):
+            issues.append("code_digest_mismatch")
+    return issues
+
+
+def review(pack=None, *, register_path=None, evidence_root=None, trusted_sha=None, candidate=FROZEN,
+           observation=None, now=None):
     """Return sanitized blockers; do not mutate claimed evidence states."""
     now = now or datetime.now(timezone.utc)
     records, structural = {}, []
     sealed_register = False
+    candidate_schema = False
+    frozen_target = candidate == FROZEN
+    code_blocks = False
     try:
-        raw = _bounded_read(pack / "register.json")
+        raw = _bounded_read(Path(register_path) if register_path else pack / "register.json")
         sealed_register = _hex(trusted_sha) and hashlib.sha256(raw).hexdigest() == trusted_sha
         doc = _load(raw)
-        if (doc["schema"] != "rc050-go-live-register-v1" or not _hex(candidate, COMMIT)
+        candidate_schema = doc.get("schema") == CANDIDATE_SCHEMA
+        if candidate_schema:
+            if not _hex(candidate, COMMIT) or not isinstance(doc.get("records"), list):
+                raise ValueError("invalid_register")
+            structural.extend(_candidate_header(doc, candidate, observation))
+            frozen_target = doc.get("target_commit") == FROZEN
+        elif (doc["schema"] != "rc050-go-live-register-v1" or not _hex(candidate, COMMIT)
                 or doc["target_commit"] != candidate or not isinstance(doc["records"], list)):
             raise ValueError("invalid_register")
+        allowed = set(REQUIREMENTS) | ({CODE_ISOLATION, OPERATIONAL_SECURITY} if candidate_schema else set())
+        allowed_status = STATUSES | ({"CODE_PASS"} if candidate_schema else set())
         used = set()
         for row in doc["records"]:
-            if (not isinstance(row, dict) or set(row) != COMMON or row["requirement_id"] not in REQUIREMENTS
+            if (not isinstance(row, dict) or set(row) != COMMON or row["requirement_id"] not in allowed
                     or not _text(row["evidence_id"]) or row["evidence_id"] in used
-                    or row["requirement_id"] in records or row["status"] not in STATUSES):
+                    or row["requirement_id"] in records or row["status"] not in allowed_status):
+                raise ValueError("invalid_register_record")
+            if row["requirement_id"] != CODE_ISOLATION and row["status"] == "CODE_PASS":
                 raise ValueError("invalid_register_record")
             records[row["requirement_id"]] = row
             used.add(row["evidence_id"])
     except (OSError, ValueError, KeyError, TypeError):
         records.clear()
-        structural.append("register_missing_or_invalid")
+        structural = ["register_missing_or_invalid"]
+        candidate_schema = False
+        code_blocks = False
+        frozen_target = candidate == FROZEN
 
     safe_root = None
     if evidence_root is not None:
@@ -295,10 +385,36 @@ def review(pack, *, evidence_root=None, trusted_sha=None, candidate=FROZEN, now=
         if path.is_dir() and path.resolve() == path:
             safe_root = path
     checked, items = {}, {}
-    for requirement, owner in REQUIREMENTS.items():
+    listed = dict(REQUIREMENTS)
+    if candidate_schema:
+        listed[CODE_ISOLATION] = "项目负责人"
+        listed[OPERATIONAL_SECURITY] = "项目负责人／Windows 管理员"
+    for requirement, owner in listed.items():
         row = records.get(requirement)
         state = row["status"] if row else "MISSING"
         issues = []
+        if requirement == CODE_ISOLATION:
+            tied = state == "CODE_PASS" and not structural
+            if not tied:
+                code_blocks = True
+                issues.append("code_isolation_not_recorded" if state != "CODE_PASS"
+                              else "code_result_not_tied_to_target_commit")
+            items[requirement] = {"requirement_id": requirement, "owner": owner,
+                                  "status": "CODE_PASS" if tied else "REJECTED",
+                                  "code_result": "PASS" if tied else "FAIL",
+                                  "formal_acceptance": False, "accepted": False, "issues": issues}
+            continue
+        if requirement == OPERATIONAL_SECURITY:
+            issues.append("windows_dacl_formal_path_independent_grant_user_approval_"
+                          "security_approval_negative_test_or_isolated_restore_missing")
+            if state == "VERIFIED":
+                issues.append("operational_security_not_attested")
+            else:
+                issues.append(f"evidence_{state.lower()}")
+            items[requirement] = {"requirement_id": requirement, "owner": owner,
+                                  "status": "REJECTED" if state == "VERIFIED" else state,
+                                  "formal_acceptance": False, "accepted": False, "issues": issues}
+            continue
         if state != "VERIFIED":
             issues.append(f"evidence_{state.lower()}")
         else:
@@ -326,7 +442,7 @@ def review(pack, *, evidence_root=None, trusted_sha=None, candidate=FROZEN, now=
                     checked[requirement] = (row["evidence_id"], doc["checks"])
             except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
                 issues.append("protected_attestation_or_attachment_missing_invalid")
-        if requirement == "HTFT-01" and candidate == FROZEN:
+        if requirement == "HTFT-01" and frozen_target:
             issues.append("frozen_commit_shares_private_htft_payload_and_seals")
         effective = "REJECTED" if state == "VERIFIED" and issues else state
         items[requirement] = {"requirement_id": requirement, "owner": owner, "status": effective,
@@ -366,18 +482,38 @@ def review(pack, *, evidence_root=None, trusted_sha=None, candidate=FROZEN, now=
               and all(transfer[k] == source[1][k] for k in ("country", "league_id", "source_name"))
               and _instant(transfer["capture_at"]) >= _instant(source[1]["effective_at"]),
               "transfer_not_bound_to_qualified_source")
-    return {"status": "BLOCKED" if structural or any(not item["accepted"] for item in items.values()) else "READY",
-            "read_only": True, "issues": structural, "requirements": list(items.values())}
+    launch = [item for item in items.values() if item["requirement_id"] != CODE_ISOLATION]
+    blocked = bool(structural or code_blocks or any(not item["accepted"] for item in launch))
+    return {"status": "BLOCKED" if blocked else "READY", "read_only": True, "issues": structural,
+            "requirements": list(items.values())}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, prog="v050_rc.py preflight")
     parser.add_argument("--pack", type=Path, default=DEFAULT_PACK, help="directory with register.json")
+    parser.add_argument("--register", type=Path, help="candidate register file; read-only, not the historical pack")
     parser.add_argument("--evidence-root", type=Path, help="explicit approved restricted evidence copy")
     parser.add_argument("--trusted-register-sha256", help="independently approved digest, not a local rehash")
-    parser.add_argument("--candidate-commit", default=FROZEN, help="explicit future candidate, if separately reviewed")
+    parser.add_argument("--candidate-commit", default=None, help="explicit future candidate, if separately reviewed")
     args = parser.parse_args(argv)
-    result = review(args.pack, evidence_root=args.evidence_root, trusted_sha=args.trusted_register_sha256,
-                    candidate=args.candidate_commit)
+    if args.register:
+        observation = None
+        candidate = args.candidate_commit
+        try:
+            header = _load(_bounded_read(args.register))
+            target = header.get("target_commit")
+            if candidate is None:
+                candidate = target
+            baseline = header.get("production_baseline")
+            if _hex(target, COMMIT) and _hex(baseline, COMMIT):
+                observation = observe_commit(target, baseline)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+            observation = {"error": "commit_unreadable"}
+        result = review(register_path=args.register, evidence_root=args.evidence_root,
+                        trusted_sha=args.trusted_register_sha256, candidate=candidate or FROZEN,
+                        observation=observation)
+    else:
+        result = review(args.pack, evidence_root=args.evidence_root, trusted_sha=args.trusted_register_sha256,
+                        candidate=args.candidate_commit or FROZEN)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["status"] == "READY" else 2

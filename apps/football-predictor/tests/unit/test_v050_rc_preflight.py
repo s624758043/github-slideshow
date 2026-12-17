@@ -220,3 +220,77 @@ def test_bad_protected_attachment_is_rejected_without_printing_path(tmp_path, ki
     assert out["status"] == "BLOCKED"
     assert _item(out, "SOURCE-01")["issues"] == ["protected_attestation_or_attachment_missing_invalid"]
     assert str(tmp_path) not in json.dumps(out)
+
+
+CANDIDATE = "1f7af4e794ec70c06c32ea0025f8651d087009a6"
+PARENT = "bf707c17816c600b59143617368cd3d24e29d026"
+PROTOCOL = "69370e595bcebaa4ed35e3a8ef8f416cf4a093ef9b37ceaecc3585538dd91cb7"
+PRODUCTION = "58dc23b89dde970eada230206dd874e23c19b6e5"
+CODE = "443f637c2151a9cd6e71402c0fc1f72f3c67d9521392316bcbbb1769164ba362"
+
+
+def _observation():
+    return {"commit": CANDIDATE, "parent": PARENT, "protocol_sha256": PROTOCOL,
+            "production_baseline": PRODUCTION, "production_tree_unchanged": True, "code_sha256": CODE}
+
+
+def _candidate_register(tmp_path, **changes):
+    records = [dict(evidence_id=f"EV-{req}", requirement_id=req, owner="owner", evidence_path=None,
+                    sha256=None, verified_at=None, status="MISSING", reviewer=None, notes="open")
+               for req in check.REQUIREMENTS]
+    records.append(dict(evidence_id="EV-HTFT-CODE-ISOLATION", requirement_id="HTFT-CODE-ISOLATION",
+                        owner="owner", evidence_path=None, sha256=None, verified_at=None,
+                        status="CODE_PASS", reviewer=None, notes="code only"))
+    records.append(dict(evidence_id="EV-HTFT-OPERATIONAL-SECURITY", requirement_id="HTFT-OPERATIONAL-SECURITY",
+                        owner="owner", evidence_path=None, sha256=None, verified_at=None,
+                        status="PENDING", reviewer=None, notes="not deployed"))
+    doc = {"schema": "rc050-candidate-gate-register-v1", "target_commit": CANDIDATE, "parent_commit": PARENT,
+           "phase2_protocol_sha256": PROTOCOL, "production_baseline": PRODUCTION, "code_sha256": CODE,
+           "formal_launch_requirements": list(check.REQUIREMENTS), "records": records}
+    doc.update(changes)
+    path = tmp_path / "candidate-register.json"
+    path.write_bytes(_bytes(doc))
+    return path
+
+
+def test_candidate_register_records_code_result_without_becoming_ready(tmp_path):
+    path = _candidate_register(tmp_path)
+    before = path.read_bytes()
+    out = check.review(register_path=path, candidate=CANDIDATE, observation=_observation(), now=NOW)
+    assert path.read_bytes() == before
+    assert out["status"] == "BLOCKED" and out["read_only"]
+    assert _item(out, "HTFT-CODE-ISOLATION")["code_result"] == "PASS"
+    assert _item(out, "HTFT-CODE-ISOLATION")["formal_acceptance"] is False
+    assert _item(out, "HTFT-OPERATIONAL-SECURITY")["status"] == "PENDING"
+    assert _item(out, "HTFT-01")["issues"] == ["evidence_missing"]
+    assert "frozen_commit_shares_private_htft_payload_and_seals" not in json.dumps(out)
+    assert all(row["status"] != "VERIFIED" for row in out["requirements"])
+
+
+def test_candidate_commit_mismatch_stays_blocked_and_does_not_write(tmp_path):
+    path = _candidate_register(tmp_path)
+    before = path.read_bytes()
+    out = check.review(register_path=path, candidate=FUTURE, observation=_observation(), now=NOW)
+    assert path.read_bytes() == before
+    assert out["status"] == "BLOCKED"
+    assert "commit_target_mismatch" in out["issues"]
+    assert _item(out, "HTFT-CODE-ISOLATION")["code_result"] == "FAIL"
+    assert "frozen_commit_shares_private_htft_payload_and_seals" not in json.dumps(out)
+
+
+def test_preflight_register_command_is_read_only(tmp_path, monkeypatch, capsys):
+    path = _candidate_register(tmp_path)
+    before = path.read_bytes()
+    monkeypatch.setattr(check, "observe_commit", lambda rev, baseline: _observation())
+    assert check.main(["--register", str(path)]) == 2
+    assert path.read_bytes() == before
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["status"] == "BLOCKED"
+    assert _item(printed, "SOURCE-01")["status"] == "MISSING"
+    assert _item(printed, "STORAGE-01")["status"] == "MISSING"
+    assert _item(printed, "BACKUP-01")["status"] == "MISSING"
+
+
+def test_observed_candidate_commit_matches_its_register_pin():
+    observed = check.observe_commit(CANDIDATE, PRODUCTION)
+    assert observed == _observation()
