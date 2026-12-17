@@ -26,7 +26,7 @@
 
 库内回放只用这个日期口径。严格完场是独立实验 `strict_completed`。它只在调用方另行给出带时区的 `completed_at`，并且该时刻早于本场带时区的开球时，才收进同一天，权重为 1。`completed_at` 若等于该行自己的开球，或正好是开球加 90 或 120 分钟，视为用开球假装完场，排除。无时区或两边时区不一致的日界排除。没有完场钟点时，严格模式退回更早的比赛日，不猜。
 
-泊松和 Dixon-Coles 各自从全表取胜平负，不做平均。Elo 在 `predict` 里保持空。`structural_elo_probs` 只给黄金对照，公式与 `elo_model.raw_probs` 一致。`evaluate(prediction, actual_result)` 单独接受赛果，不重算 λ。
+泊松和 Dixon-Coles 各自从全表取胜平负，不做平均。`predict` 在同一批过滤后的历史上做独立 Elo 回放；两队都有赛前评分时给出评分和胜平负，有一队没打过则该项为空。`PredictMatch` 仍不输出 Elo。`structural_elo_probs` 与 `elo_model.raw_probs` 同形。`evaluate(prediction, actual_result)` 单独接受赛果，不重算 λ。
 
 让球的服务口径仍把尾部记到 9-9，字段是 `handicap_service`。`handicap_full_grid` 按全表每一格自己的比分结算，不拿代理格决定胜平负。0 到 20 的表在现有函数里已经归一，`tail` 是其中 0 到 8 展示格之外的剩余，不是 20 球以外的未归一质量。这个差别写在返回值的 `compatibility` 里，不改旧函数。
 

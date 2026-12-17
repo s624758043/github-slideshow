@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+
+import numpy as np
 from datetime import date
 from typing import Iterable, Literal, Mapping, Optional, Sequence
 
@@ -859,3 +861,73 @@ def predict_experiment(
         rho_sample_ids=rho_ids,
         publishable=publish,
     )
+
+
+_LOGFACT6 = np.array([math.lgamma(k + 1) for k in range(7)], dtype=np.float64)
+
+
+def nine_cell_grid(
+    lambda_home,
+    lambda_away,
+    alpha_home,
+    alpha_away,
+    *,
+    rho: float = -0.05,
+    state_dependent: bool = True,
+    max_goals: int = 6,
+) -> np.ndarray:
+    """Nine HT/FT cells on a renormalized 0..max_goals score grid.
+
+    ``state_dependent`` uses the home-lead / level / away-lead second-half
+    multipliers and Dixon-Coles tau. The convolution arm turns both off, so
+    the two halves are independent Poisson splits of the same full-time λ.
+    Rows are matches. The nine columns follow ``HTFT_KEYS``.
+    """
+    if max_goals != 6:
+        raise ValueError("this grid is fixed at 0..6")
+    lh = np.asarray(lambda_home, dtype=np.float64).reshape(-1)
+    la = np.asarray(lambda_away, dtype=np.float64).reshape(-1)
+    ah = np.asarray(alpha_home, dtype=np.float64).reshape(-1)
+    aa = np.asarray(alpha_away, dtype=np.float64).reshape(-1)
+    n = lh.shape[0]
+    goals = np.arange(7, dtype=np.float64)
+
+    def joint(lam_h, lam_a, rho_value: float) -> np.ndarray:
+        lam_h = np.maximum(lam_h, 1e-6)
+        lam_a = np.maximum(lam_a, 1e-6)
+        log_h = -lam_h[:, None] + goals * np.log(lam_h)[:, None] - _LOGFACT6
+        log_a = -lam_a[:, None] + goals * np.log(lam_a)[:, None] - _LOGFACT6
+        grid = np.exp(log_h)[:, :, None] * np.exp(log_a)[:, None, :]
+        if rho_value != 0.0:
+            grid[:, 0, 0] *= np.maximum(0.0, 1.0 - lam_h * lam_a * rho_value)
+            grid[:, 0, 1] *= np.maximum(0.0, 1.0 + lam_h * rho_value)
+            grid[:, 1, 0] *= np.maximum(0.0, 1.0 + lam_a * rho_value)
+            grid[:, 1, 1] *= np.maximum(0.0, 1.0 - rho_value)
+        total = grid.sum(axis=(1, 2), keepdims=True)
+        return grid / total
+
+    ht = joint(lh * ah, la * aa, rho if state_dependent else 0.0)
+    mult = ((0.90, 1.10), (1.0, 1.0), (1.10, 0.90)) if state_dependent else ((1.0, 1.0),) * 3
+    second_rho = rho if state_dependent else 0.0
+    seconds = [
+        joint(lh * (1.0 - ah) * pair[0], la * (1.0 - aa) * pair[1], second_rho) for pair in mult
+    ]
+    letters = np.ones((7, 7), dtype=np.int8)
+    xs = np.arange(7)[:, None]
+    ys = np.arange(7)[None, :]
+    letters[xs > ys] = 0
+    letters[xs < ys] = 2
+    acc = np.zeros((n, 9), dtype=np.float64)
+    for hx in range(7):
+        for hy in range(7):
+            state = int(letters[hx, hy])
+            piece = ht[:, hx, hy]
+            block = seconds[state]
+            for ux in range(7):
+                for uy in range(7):
+                    fx = hx + ux
+                    fy = hy + uy
+                    ft = 0 if fx > fy else 2 if fx < fy else 1
+                    acc[:, state * 3 + ft] += piece * block[:, ux, uy]
+    acc /= acc.sum(axis=1, keepdims=True)
+    return acc

@@ -55,5 +55,6 @@ def test_default_predict_snapshot_stays_clean() -> None:
     for banned in ("odds", "stake", "staking", "ensemble"):
         assert banned not in bundle.parameter_snapshot
         assert banned not in flat
-    assert bundle.elo_1x2 is None
+    assert bundle.elo_1x2 is not None
+    assert bundle.elo_home_rating is not None
     assert bundle.model_version == "poisson-dc-0.4.4"

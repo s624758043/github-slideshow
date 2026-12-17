@@ -1,0 +1,681 @@
+{
+  "old_commit": "58dc23b89dde970eada230206dd874e23c19b6e5",
+  "master_sha256": "952b29012168f02f423d8abf769d62984cc1c4e1473aba953ea578869a12a684",
+  "master_note": "rows are not stored; regenerate with the command below in an environment that has this master",
+  "command": "PYTHONNOUSERSITE=1 python3 scripts/build_v050_history_golden.py --old-backend /tmp/v044-main/apps/football-predictor/backend",
+  "synthetic_side_teams": "tests/fixtures/v050_golden_output.json is synthetic and is not this baseline",
+  "slices": [
+    {
+      "match_id": "1e5501dc37481c9ccf79",
+      "kind": "league-half-time",
+      "country": "England",
+      "league": "Premier League",
+      "match_date": "2026-01-04",
+      "home_team": "Spurs",
+      "away_team": "Sunderland",
+      "charts_excluded_from_service": true,
+      "old_service": {
+        "match_id": "1e5501dc37481c9ccf79",
+        "source": "58dc23b domain functions: strength, poisson, markets, htft. Not probability_api.",
+        "history_rows": 386,
+        "window_rows": 386,
+        "history_ids_sha256": "88f8d3788e837637e78b042b3a70f057cb6b013643f61b6aa2d604636d70ef7d",
+        "handicap_line": 0.0,
+        "probability_status": "OK",
+        "league_id_used": "England|Premier League",
+        "lambda_home": 1.1839766484143948,
+        "lambda_away": 1.1002182158535816,
+        "dixon_coles_1x2": {
+          "H": 0.37184093655463607,
+          "D": 0.2978043539642112,
+          "A": 0.3303547094811529
+        },
+        "poisson_1x2": {
+          "H": 0.378474986657834,
+          "D": 0.28453625375781516,
+          "A": 0.3369887595843509
+        },
+        "dixon_coles_totals": {
+          "0": 0.10849008713952105,
+          "1": 0.21939093648666194,
+          "2": 0.2723533384731068,
+          "3": 0.20231821127716235,
+          "4": 0.11553355478679439,
+          "5": 0.05278023049892373,
+          "6": 0.020093388573420266,
+          "7+": 0.009040252764409623
+        },
+        "poisson_totals": {
+          "0": 0.10185603703632304,
+          "1": 0.2326590366930579,
+          "2": 0.26571928836990877,
+          "3": 0.20231821127716232,
+          "4": 0.11553355478679438,
+          "5": 0.052780230498923726,
+          "6": 0.02009338857342026,
+          "7+": 0.009040252764409621
+        },
+        "tail": 6.797853361328876e-06,
+        "poisson_tail": 6.797853361439898e-06,
+        "handicap_service": {
+          "H": 0.3718365696166932,
+          "D": 0.2978111518091092,
+          "A": 0.33035227857419763
+        },
+        "alpha": 0.44171220400728595,
+        "htft": {
+          "HH": 0.20401017897341142,
+          "HD": 0.05161015039495393,
+          "HA": 0.020511635322420226,
+          "DH": 0.1448231184475576,
+          "DD": 0.19668288743088264,
+          "DA": 0.13108262925584088,
+          "AH": 0.022237889431348922,
+          "AD": 0.051134751546536884,
+          "AA": 0.17790675919704757
+        },
+        "elo_1x2": {
+          "H": 0.3796042328178631,
+          "D": 0.2215496095486874,
+          "A": 0.39884615763344944
+        },
+        "elo_home_rating": 1462.8019748684678,
+        "elo_away_rating": 1531.391721313466,
+        "elo_source": "elo_model.py replay and raw_probs on the same 3-season rows. Not PredictMatch."
+      },
+      "old_report": {
+        "match_id": "1e5501dc37481c9ccf79",
+        "source": "jc20261216_v044.one_match with CUTOFF set to the fixture date. Includes charts and that file's blank-country merge. Not the service path.",
+        "named_rows": 386,
+        "blank_rows_merged": 0,
+        "blank_seasons_kept": 0,
+        "other_country_rows": {
+          "Azerbaijan": 456,
+          "Egypt": 595,
+          "Kuwait": 230,
+          "Russia": 624
+        },
+        "probability_status": "OK",
+        "venue_split_lambda_home": 1.3138535335565331,
+        "venue_split_lambda_away": 0.8949039182161577,
+        "both_venue_lambda_home": 1.1839766484143948,
+        "both_venue_lambda_away": 1.1002182158535816,
+        "dixon_coles_1x2": {
+          "H": 0.4568182349498042,
+          "D": 0.2951969935943333,
+          "A": 0.24798477145586229
+        },
+        "poisson_1x2": {
+          "H": 0.463275404560319,
+          "D": 0.28228265437330397,
+          "A": 0.2544419410663771
+        },
+        "handicap_proxy_on_poisson": {
+          "H": 0.46326547624705244,
+          "D": 0.28229303758610264,
+          "A": 0.2544414861668448
+        },
+        "elo_1x2": {
+          "H": 0.3796042328178631,
+          "D": 0.2215496095486874,
+          "A": 0.39884615763344944
+        },
+        "elo_home_rating": 1462.8019748684678,
+        "elo_away_rating": 1531.391721313466,
+        "htft": {
+          "HH": 0.2593348347529234,
+          "HD": 0.049317012608804264,
+          "HA": 0.015433250874383367,
+          "DH": 0.17359937253700672,
+          "DD": 0.19995024162906214,
+          "DA": 0.103614488923418,
+          "AH": 0.023515027145646714,
+          "AD": 0.04708927633268835,
+          "AA": 0.12814649519606705
+        },
+        "alpha": 0.44171220400728595
+      },
+      "current": {
+        "match_id": "1e5501dc37481c9ccf79",
+        "source": "current probability_api.predict on the same non-chart rows",
+        "probability_status": "OK",
+        "lambda_home": 1.1839766484143948,
+        "lambda_away": 1.1002182158535816,
+        "dixon_coles_1x2": {
+          "H": 0.37184093655463607,
+          "D": 0.2978043539642112,
+          "A": 0.3303547094811529
+        },
+        "poisson_1x2": {
+          "H": 0.378474986657834,
+          "D": 0.28453625375781516,
+          "A": 0.3369887595843509
+        },
+        "dixon_coles_totals": {
+          "0": 0.10849008713952105,
+          "1": 0.21939093648666194,
+          "2": 0.2723533384731068,
+          "3": 0.20231821127716235,
+          "4": 0.11553355478679439,
+          "5": 0.05278023049892373,
+          "6": 0.020093388573420266,
+          "7+": 0.009040252764409623
+        },
+        "poisson_totals": {
+          "0": 0.10185603703632304,
+          "1": 0.2326590366930579,
+          "2": 0.26571928836990877,
+          "3": 0.20231821127716232,
+          "4": 0.11553355478679438,
+          "5": 0.052780230498923726,
+          "6": 0.02009338857342026,
+          "7+": 0.009040252764409621
+        },
+        "tail": 6.797853361328876e-06,
+        "poisson_tail": 6.797853361439898e-06,
+        "handicap_service": {
+          "H": 0.3718365696166932,
+          "D": 0.2978111518091092,
+          "A": 0.33035227857419763
+        },
+        "handicap_full_grid": {
+          "H": 0.37184093655463607,
+          "D": 0.2978043539642112,
+          "A": 0.3303547094811529
+        },
+        "alpha": 0.44171220400728595,
+        "htft": {
+          "HH": 0.20401017897341142,
+          "HD": 0.05161015039495393,
+          "HA": 0.020511635322420226,
+          "DH": 0.1448231184475576,
+          "DD": 0.19668288743088264,
+          "DA": 0.13108262925584088,
+          "AH": 0.022237889431348922,
+          "AD": 0.051134751546536884,
+          "AA": 0.17790675919704757
+        },
+        "elo_1x2": {
+          "H": 0.3796042328178631,
+          "D": 0.2215496095486874,
+          "A": 0.39884615763344944
+        },
+        "elo_home_rating": 1462.8019748684678,
+        "elo_away_rating": 1531.391721313466,
+        "history_n": 386
+      },
+      "current_minus_old_service": {
+        "lambda_home": 0.0,
+        "lambda_away": 0.0,
+        "dixon_coles_1x2": 0.0,
+        "poisson_1x2": 0.0,
+        "tail": 0.0,
+        "htft": 0.0,
+        "elo_1x2": 0.0,
+        "elo_home_rating": 0.0
+      }
+    },
+    {
+      "match_id": "f37e932be4b01f6584ba",
+      "kind": "league-half-time",
+      "country": "Japan",
+      "league": "J1 League",
+      "match_date": "2026-08-07",
+      "home_team": "横浜FM",
+      "away_team": "鹿島",
+      "charts_excluded_from_service": true,
+      "old_service": {
+        "match_id": "f37e932be4b01f6584ba",
+        "source": "58dc23b domain functions: strength, poisson, markets, htft. Not probability_api.",
+        "history_rows": 380,
+        "window_rows": 380,
+        "history_ids_sha256": "88b14f34ef8caab1c9a1ba8f028fcebb230263befed2cccd85ab22446116f7c4",
+        "handicap_line": 0.0,
+        "probability_status": "OK",
+        "league_id_used": "Japan|J1 League",
+        "lambda_home": 1.1090865405304469,
+        "lambda_away": 1.2582099038804184,
+        "dixon_coles_1x2": {
+          "H": 0.31816420448183985,
+          "D": 0.2909767992175076,
+          "A": 0.3908589963006523
+        },
+        "poisson_1x2": {
+          "H": 0.32470431000693567,
+          "D": 0.27789658816731583,
+          "A": 0.39739910182574817
+        },
+        "dixon_coles_totals": {
+          "0": 0.10027390408650624,
+          "1": 0.20881547700535935,
+          "2": 0.26918654220710014,
+          "3": 0.20725399189816407,
+          "4": 0.1226579095276205,
+          "5": 0.05807352662072113,
+          "6": 0.02291287551393881,
+          "7+": 0.01082577314058987
+        },
+        "poisson_totals": {
+          "0": 0.09373379856141037,
+          "1": 0.22189568805555104,
+          "2": 0.26264643668200427,
+          "3": 0.20725399189816407,
+          "4": 0.1226579095276205,
+          "5": 0.05807352662072113,
+          "6": 0.02291287551393881,
+          "7+": 0.01082577314058987
+        },
+        "tail": 9.658962940251037e-06,
+        "poisson_tail": 9.658962940251037e-06,
+        "handicap_service": {
+          "H": 0.31816161198688153,
+          "D": 0.29098645816596264,
+          "A": 0.39085192984715567
+        },
+        "alpha": 0.42151481888035125,
+        "htft": {
+          "HH": 0.1653462460559838,
+          "HD": 0.05109858119115973,
+          "HA": 0.024851635230755578,
+          "DH": 0.13022367519579753,
+          "DD": 0.18976110308112576,
+          "DA": 0.15506025566418438,
+          "AH": 0.021600768841334283,
+          "AD": 0.05197127706660677,
+          "AA": 0.2100864576730521
+        },
+        "elo_1x2": {
+          "H": 0.3250166498151805,
+          "D": 0.2286220671670919,
+          "A": 0.4463612830177276
+        },
+        "elo_home_rating": 1486.9225280185083,
+        "elo_away_rating": 1602.0348911553674,
+        "elo_source": "elo_model.py replay and raw_probs on the same 3-season rows. Not PredictMatch."
+      },
+      "old_report": {
+        "match_id": "f37e932be4b01f6584ba",
+        "source": "jc20261216_v044.one_match with CUTOFF set to the fixture date. Includes charts and that file's blank-country merge. Not the service path.",
+        "named_rows": 760,
+        "blank_rows_merged": 0,
+        "blank_seasons_kept": 0,
+        "other_country_rows": {},
+        "probability_status": "OK",
+        "venue_split_lambda_home": 1.2886434310452317,
+        "venue_split_lambda_away": 1.1416301587175215,
+        "both_venue_lambda_home": 1.1662235963237289,
+        "both_venue_lambda_away": 1.3767026407845138,
+        "dixon_coles_1x2": {
+          "H": 0.39212938222309507,
+          "D": 0.2866063915425959,
+          "A": 0.3212642262343086
+        },
+        "poisson_1x2": {
+          "H": 0.3986033985773452,
+          "D": 0.2736583588340958,
+          "A": 0.3277382425885587
+        },
+        "handicap_proxy_on_poisson": {
+          "H": 0.39859487006975586,
+          "D": 0.2736701545563604,
+          "A": 0.3277349753738836
+        },
+        "elo_1x2": {
+          "H": 0.303148311025826,
+          "D": 0.22714934103792722,
+          "A": 0.4697023479362467
+        },
+        "elo_home_rating": 1489.776552421251,
+        "elo_away_rating": 1625.8435837008967,
+        "htft": {
+          "HH": 0.209768034347948,
+          "HD": 0.05243663457668379,
+          "HA": 0.02268841784509627,
+          "DH": 0.15541757236698162,
+          "DD": 0.18467262191081985,
+          "DA": 0.13123094735934965,
+          "AH": 0.02597254019484734,
+          "AD": 0.051562327419846996,
+          "AA": 0.16625090397842648
+        },
+        "alpha": 0.41683991683991684
+      },
+      "current": {
+        "match_id": "f37e932be4b01f6584ba",
+        "source": "current probability_api.predict on the same non-chart rows",
+        "probability_status": "OK",
+        "lambda_home": 1.1090865405304469,
+        "lambda_away": 1.2582099038804184,
+        "dixon_coles_1x2": {
+          "H": 0.31816420448183985,
+          "D": 0.2909767992175076,
+          "A": 0.3908589963006523
+        },
+        "poisson_1x2": {
+          "H": 0.32470431000693567,
+          "D": 0.27789658816731583,
+          "A": 0.39739910182574817
+        },
+        "dixon_coles_totals": {
+          "0": 0.10027390408650624,
+          "1": 0.20881547700535935,
+          "2": 0.26918654220710014,
+          "3": 0.20725399189816407,
+          "4": 0.1226579095276205,
+          "5": 0.05807352662072113,
+          "6": 0.02291287551393881,
+          "7+": 0.01082577314058987
+        },
+        "poisson_totals": {
+          "0": 0.09373379856141037,
+          "1": 0.22189568805555104,
+          "2": 0.26264643668200427,
+          "3": 0.20725399189816407,
+          "4": 0.1226579095276205,
+          "5": 0.05807352662072113,
+          "6": 0.02291287551393881,
+          "7+": 0.01082577314058987
+        },
+        "tail": 9.658962940251037e-06,
+        "poisson_tail": 9.658962940251037e-06,
+        "handicap_service": {
+          "H": 0.31816161198688153,
+          "D": 0.29098645816596264,
+          "A": 0.39085192984715567
+        },
+        "handicap_full_grid": {
+          "H": 0.31816420448183985,
+          "D": 0.2909767992175076,
+          "A": 0.3908589963006523
+        },
+        "alpha": 0.42151481888035125,
+        "htft": {
+          "HH": 0.1653462460559838,
+          "HD": 0.05109858119115973,
+          "HA": 0.024851635230755578,
+          "DH": 0.13022367519579753,
+          "DD": 0.18976110308112576,
+          "DA": 0.15506025566418438,
+          "AH": 0.021600768841334283,
+          "AD": 0.05197127706660677,
+          "AA": 0.2100864576730521
+        },
+        "elo_1x2": {
+          "H": 0.3250166498151805,
+          "D": 0.2286220671670919,
+          "A": 0.4463612830177276
+        },
+        "elo_home_rating": 1486.9225280185083,
+        "elo_away_rating": 1602.0348911553674,
+        "history_n": 380
+      },
+      "current_minus_old_service": {
+        "lambda_home": 0.0,
+        "lambda_away": 0.0,
+        "dixon_coles_1x2": 0.0,
+        "poisson_1x2": 0.0,
+        "tail": 0.0,
+        "htft": 0.0,
+        "elo_1x2": 0.0,
+        "elo_home_rating": 0.0
+      }
+    },
+    {
+      "match_id": "01e19e6368f620833082",
+      "kind": "league-half-time",
+      "country": "Italy",
+      "league": "Serie A",
+      "match_date": "2026-01-10",
+      "home_team": "Atalanta",
+      "away_team": "Torino",
+      "charts_excluded_from_service": true,
+      "old_service": {
+        "match_id": "01e19e6368f620833082",
+        "source": "58dc23b domain functions: strength, poisson, markets, htft. Not probability_api.",
+        "history_rows": 388,
+        "window_rows": 388,
+        "history_ids_sha256": "4fd8d7df162a6e00603f4707d9ffbccada9ff599e2a551ea761fb2c139f661c0",
+        "handicap_line": 0.0,
+        "probability_status": "OK",
+        "league_id_used": "Italy|Serie A",
+        "lambda_home": 1.5793179243574798,
+        "lambda_away": 0.898560426982791,
+        "dixon_coles_1x2": {
+          "H": 0.5273672792301028,
+          "D": 0.2644636982739435,
+          "A": 0.20816902249595362
+        },
+        "poisson_1x2": {
+          "H": 0.53332195284448,
+          "D": 0.25255435104518925,
+          "A": 0.21412369611033075
+        },
+        "dixon_coles_totals": {
+          "0": 0.08987576152286564,
+          "1": 0.1960368997206132,
+          "2": 0.26358742539352487,
+          "3": 0.21279420607659058,
+          "4": 0.13181953913195602,
+          "5": 0.0653265564597451,
+          "6": 0.026978543336535054,
+          "7+": 0.013581068358169399
+        },
+        "poisson_totals": {
+          "0": 0.08392108790848851,
+          "1": 0.20794624694936745,
+          "2": 0.25763275177914774,
+          "3": 0.21279420607659058,
+          "4": 0.13181953913195602,
+          "5": 0.0653265564597451,
+          "6": 0.026978543336535054,
+          "7+": 0.013581068358169399
+        },
+        "tail": 4.157826197315195e-05,
+        "poisson_tail": 4.1578261973262975e-05,
+        "handicap_service": {
+          "H": 0.5273261713363726,
+          "D": 0.26450527652082667,
+          "A": 0.20816855214280072
+        },
+        "alpha": 0.42779587404994573,
+        "htft": {
+          "HH": 0.30525812995120594,
+          "HD": 0.04915166891159633,
+          "HA": 0.015675981091946158,
+          "DH": 0.1921731200885406,
+          "DD": 0.17146810021566666,
+          "DA": 0.08779565469152986,
+          "AH": 0.029366453246258375,
+          "AD": 0.045523648908226855,
+          "AA": 0.1035872428950292
+        },
+        "elo_1x2": {
+          "H": 0.5174176813746334,
+          "D": 0.22771868721271368,
+          "A": 0.25486363141265284
+        },
+        "elo_home_rating": 1538.2891842733486,
+        "elo_away_rating": 1475.2758248115285,
+        "elo_source": "elo_model.py replay and raw_probs on the same 3-season rows. Not PredictMatch."
+      },
+      "old_report": {
+        "match_id": "01e19e6368f620833082",
+        "source": "jc20261216_v044.one_match with CUTOFF set to the fixture date. Includes charts and that file's blank-country merge. Not the service path.",
+        "named_rows": 388,
+        "blank_rows_merged": 0,
+        "blank_seasons_kept": 0,
+        "other_country_rows": {},
+        "probability_status": "OK",
+        "venue_split_lambda_home": 1.2286460609443548,
+        "venue_split_lambda_away": 0.9888849005259057,
+        "both_venue_lambda_home": 1.5793179243574798,
+        "both_venue_lambda_away": 0.898560426982791,
+        "dixon_coles_1x2": {
+          "H": 0.4097713791332135,
+          "D": 0.3004295762718311,
+          "A": 0.28979904459495487
+        },
+        "poisson_1x2": {
+          "H": 0.4163856363914358,
+          "D": 0.28720106175538695,
+          "A": 0.296413301853177
+        },
+        "handicap_proxy_on_poisson": {
+          "H": 0.416379779345393,
+          "D": 0.2872079464452114,
+          "A": 0.2964122742093954
+        },
+        "elo_1x2": {
+          "H": 0.5174176813746334,
+          "D": 0.22771868721271368,
+          "A": 0.25486363141265284
+        },
+        "elo_home_rating": 1538.2891842733486,
+        "elo_away_rating": 1475.2758248115285,
+        "htft": {
+          "HH": 0.22315052190324366,
+          "HD": 0.050318218134660524,
+          "HA": 0.018168386890372912,
+          "DH": 0.16300203581844297,
+          "DD": 0.20245173771957223,
+          "DA": 0.12143760091247875,
+          "AH": 0.023076552624228107,
+          "AD": 0.04898063744489625,
+          "AA": 0.14941430855210464
+        },
+        "alpha": 0.42779587404994573
+      },
+      "current": {
+        "match_id": "01e19e6368f620833082",
+        "source": "current probability_api.predict on the same non-chart rows",
+        "probability_status": "OK",
+        "lambda_home": 1.5793179243574798,
+        "lambda_away": 0.898560426982791,
+        "dixon_coles_1x2": {
+          "H": 0.5273672792301028,
+          "D": 0.2644636982739435,
+          "A": 0.20816902249595362
+        },
+        "poisson_1x2": {
+          "H": 0.53332195284448,
+          "D": 0.25255435104518925,
+          "A": 0.21412369611033075
+        },
+        "dixon_coles_totals": {
+          "0": 0.08987576152286564,
+          "1": 0.1960368997206132,
+          "2": 0.26358742539352487,
+          "3": 0.21279420607659058,
+          "4": 0.13181953913195602,
+          "5": 0.0653265564597451,
+          "6": 0.026978543336535054,
+          "7+": 0.013581068358169399
+        },
+        "poisson_totals": {
+          "0": 0.08392108790848851,
+          "1": 0.20794624694936745,
+          "2": 0.25763275177914774,
+          "3": 0.21279420607659058,
+          "4": 0.13181953913195602,
+          "5": 0.0653265564597451,
+          "6": 0.026978543336535054,
+          "7+": 0.013581068358169399
+        },
+        "tail": 4.157826197315195e-05,
+        "poisson_tail": 4.1578261973262975e-05,
+        "handicap_service": {
+          "H": 0.5273261713363726,
+          "D": 0.26450527652082667,
+          "A": 0.20816855214280072
+        },
+        "handicap_full_grid": {
+          "H": 0.5273672792301028,
+          "D": 0.2644636982739435,
+          "A": 0.20816902249595362
+        },
+        "alpha": 0.42779587404994573,
+        "htft": {
+          "HH": 0.30525812995120594,
+          "HD": 0.04915166891159633,
+          "HA": 0.015675981091946158,
+          "DH": 0.1921731200885406,
+          "DD": 0.17146810021566666,
+          "DA": 0.08779565469152986,
+          "AH": 0.029366453246258375,
+          "AD": 0.045523648908226855,
+          "AA": 0.1035872428950292
+        },
+        "elo_1x2": {
+          "H": 0.5174176813746334,
+          "D": 0.22771868721271368,
+          "A": 0.25486363141265284
+        },
+        "elo_home_rating": 1538.2891842733486,
+        "elo_away_rating": 1475.2758248115285,
+        "history_n": 388
+      },
+      "current_minus_old_service": {
+        "lambda_home": 0.0,
+        "lambda_away": 0.0,
+        "dixon_coles_1x2": 0.0,
+        "poisson_1x2": 0.0,
+        "tail": 0.0,
+        "htft": 0.0,
+        "elo_1x2": 0.0,
+        "elo_home_rating": 0.0
+      }
+    },
+    {
+      "match_id": "c75bf5ddb46043dd8897",
+      "kind": "cup-no-history",
+      "country": "",
+      "league": "FIFA Intercontinental Cup",
+      "match_date": "2026-12-09",
+      "home_team": "Palmeiras",
+      "away_team": "Toluca",
+      "charts_excluded_from_service": true,
+      "old_service": {
+        "match_id": "c75bf5ddb46043dd8897",
+        "source": "58dc23b domain functions: strength, poisson, markets, htft. Not probability_api.",
+        "history_rows": 0,
+        "window_rows": 0,
+        "history_ids_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "handicap_line": 0.0,
+        "probability_status": "NO_PROBABILITY",
+        "reason": "league < 30 or team < 3"
+      },
+      "old_report": {
+        "match_id": "c75bf5ddb46043dd8897",
+        "source": "jc20261216_v044.one_match with CUTOFF set to the fixture date. Includes charts and that file's blank-country merge. Not the service path.",
+        "named_rows": 0,
+        "blank_rows_merged": 0,
+        "blank_seasons_kept": 0,
+        "other_country_rows": 0,
+        "probability_status": "NO_PROBABILITY",
+        "reason": "report history < 30"
+      },
+      "current": {
+        "match_id": "c75bf5ddb46043dd8897",
+        "source": "current probability_api.predict on the same non-chart rows",
+        "probability_status": "NO_PROBABILITY",
+        "lambda_home": null,
+        "lambda_away": null,
+        "dixon_coles_1x2": null,
+        "poisson_1x2": null,
+        "dixon_coles_totals": null,
+        "poisson_totals": null,
+        "tail": null,
+        "poisson_tail": null,
+        "handicap_service": null,
+        "handicap_full_grid": null,
+        "alpha": null,
+        "htft": null,
+        "elo_1x2": null,
+        "elo_home_rating": null,
+        "elo_away_rating": null,
+        "history_n": 0
+      },
+      "current_minus_old_service": {}
+    }
+  ]
+}

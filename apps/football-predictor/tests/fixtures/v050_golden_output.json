@@ -33,7 +33,11 @@
       "D": 0.10075636705422492,
       "A": 0.05757784339534672
     },
-    "elo_1x2": null,
+    "elo_1x2": {
+      "H": 0.4967157363601025,
+      "D": 0.13517021937305393,
+      "A": 0.3681140442668435
+    },
     "dixon_coles_matrix": [
       [
         0.018462432294905323,
@@ -1036,6 +1040,8 @@
     },
     "tail": 0.006886037354403074,
     "poisson_tail": 0.006886037354403074,
+    "elo_home_rating": 1489.614653009219,
+    "elo_away_rating": 1497.5644401792408,
     "htft": {
       "HH": 0.5625348110390282,
       "HD": 0.028061021246977385,
@@ -1054,7 +1060,7 @@
       "lambda": "app.domain.strength expected_goals and build_weighted_prekick_index",
       "dixon_coles_1x2": "full_grid marginal of build_dixon_coles_matrix; this is PredictMatch.one_x_two",
       "poisson_1x2": "full_grid marginal with rho=0; PredictMatch.one_x_two does not emit this",
-      "elo_1x2": "absent; PredictMatch does not compute Elo",
+      "elo_1x2": "independent replay on the same filtered history; PredictMatch does not emit Elo",
       "handicap_service": "handicap_three_way_probs with TailScoreProxy(9,9); PredictMatch handicap",
       "handicap_full_grid": "each full_grid cell settled on its own score; not the service handicap",
       "tail": "ScoreMatrix.tail_prob after the 0..20 grid is renormalized to 1",
@@ -1073,7 +1079,7 @@
       "The 0..20 grid is renormalized, so there is no mass beyond 20.",
       "Half-time alpha uses every included league row with a half-time score, not the three-season window.",
       "PredictMatch may replace a short half-time sample with LeagueHtPrior. This function does not.",
-      "Elo stays empty. Report Elo is a separate structural formula."
+      "Elo on this interface is an independent replay. PredictMatch still does not emit Elo. Missing rating stays empty."
     ],
     "history_used": [
       {

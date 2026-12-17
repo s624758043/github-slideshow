@@ -249,6 +249,7 @@ def main() -> int:
             "_rho": rho,
             "_lh": lh,
             "_la": la,
+            "scored_by": "jc20261217_v050_grid.score_lambda on pre-match λ; 1x2 log loss",
         }
         cells.append(item)
         family_points[family].append(item)
@@ -257,13 +258,13 @@ def main() -> int:
     for half_life in grid.HALF_LIVES:
         arm = grid.HALF_LIVES.index(half_life)
         lh, la = grid.lambdas_from(store, arm, 10.0, 0.093, False)
-        add_grid(f"H={int(half_life)}", "half_life", lh, la)
+        add_grid(f"half-life-{int(half_life)}", "half_life", lh, la)
     for kappa in grid.KAPPAS:
         lh, la = grid.lambdas_from(store, arm270, float(kappa), 0.093, False)
-        add_grid(f"k={int(kappa)}", "kappa", lh, la)
-    for epsilon in (0.0, 0.093):
+        add_grid(f"kappa-{int(kappa)}", "kappa", lh, la)
+    for epsilon, label in ((0.0, "epsilon-0"), (0.093, "epsilon-0093")):
         lh, la = grid.lambdas_from(store, arm270, 10.0, epsilon, False)
-        add_grid(f"eps={epsilon}", "epsilon", lh, la)
+        add_grid(label, "epsilon", lh, la)
     for split, label in ((False, "venue-both"), (True, "venue-split")):
         lh, la = grid.lambdas_from(store, arm270, 10.0, 0.093, split)
         add_grid(label, "venue", lh, la)
@@ -298,6 +299,7 @@ def main() -> int:
             ),
             "coverage": rho_cover,
             "single": True,
+            "scored_by": "monthly rho on a 0..12 likelihood, then score_lambda on the posted rho",
         }
     )
     print(f"rho sel_ll={cells[-1]['selection']['log_loss']!r}", flush=True)
@@ -331,9 +333,16 @@ def main() -> int:
         for cell in cells
         if cell["family"] not in {"elo", "htft"} and cell["selection"].get("n") == int(sel.sum())
     ]
-    baseline_sel = next(c for c in cells if c["name"] == "H=270")["selection"]["log_loss"]
+    baseline = next(c for c in cells if c["name"] == "half-life-270")
+    baseline_sel = baseline["selection"]
     choice = min(comparable, key=lambda item: item["selection"]["log_loss"])
-    choice_name = "baseline-044" if choice["selection"]["log_loss"] >= baseline_sel else choice["name"]
+    delta = choice["selection"].get("loss_delta") or 0.0
+    se = choice["selection"].get("paired_se") or 0.0
+    hits_ok = choice["selection"].get("interval_hits", 0) >= baseline_sel.get("interval_hits", 0)
+    # A lower loss alone is not a promotion. The bar is two paired standard errors
+    # and an interval that is not lower. This window does not pick a new default.
+    promoted = choice["name"] != "half-life-270" and delta <= -2.0 * se and hits_ok
+    choice_name = choice["name"] if promoted else "baseline-044"
 
     def public_cell(cell) -> dict:
         keep = {
@@ -346,8 +355,12 @@ def main() -> int:
         }
         if "coverage" in cell:
             keep["coverage"] = cell["coverage"]
+        if "scored_by" in cell:
+            keep["scored_by"] = cell["scored_by"]
+        if "nine_cell" in cell:
+            keep["nine_cell"] = cell["nine_cell"]
         if "score_metrics" in cell:
-            keep["score_metrics"] = False
+            keep["score_metrics"] = cell["score_metrics"]
         return keep
 
     result = {
@@ -686,7 +699,8 @@ def _elo_family(histories, ident, feat, dates, sel, val, base_ll):
             "name": name,
             "family": "elo",
             "selection": _elo_pack(ll, ph, pd, pa, act, base_ll, sel & good),
-            "exploratory": None,
+            "exploratory": _elo_pack(ll, ph, pd, pa, act, base_ll, val & good),
+            "scored_by": "elo_model structural replay; 1x2 log loss, no score NLL",
             "single": False,
             "score_metrics": False,
             "_good": good,
@@ -760,30 +774,74 @@ def _replay_elo(hist, ident, key, gamma, k_factor, home_points, draw_slope, ph, 
             played += 1
 
 
+def _poisson_1x2(lh, la, max_goals: int = 12):
+    import math
+
+    goals = np.arange(max_goals + 1, dtype=np.float64)
+    logfact = np.array([math.lgamma(k + 1) for k in range(max_goals + 1)])
+    lam_h = np.maximum(np.asarray(lh, dtype=np.float64), 1e-6)
+    lam_a = np.maximum(np.asarray(la, dtype=np.float64), 1e-6)
+    ph = np.exp(-lam_h[:, None] + goals * np.log(lam_h)[:, None] - logfact)
+    pa = np.exp(-lam_a[:, None] + goals * np.log(lam_a)[:, None] - logfact)
+    grid = ph[:, :, None] * pa[:, None, :]
+    grid /= grid.sum(axis=(1, 2), keepdims=True)
+    xs = np.arange(max_goals + 1)[:, None]
+    ys = np.arange(max_goals + 1)[None, :]
+    return grid[:, xs > ys].sum(axis=1), grid[:, xs == ys].sum(axis=1), grid[:, xs < ys].sum(axis=1)
+
+
+def _nine_metrics(nll, hit, take) -> dict:
+    n = int(take.sum())
+    if n == 0:
+        return {"n": 0, "log_loss": None, "hit_rate": None}
+    return {
+        "n": n,
+        "log_loss": float(nll[take].mean()),
+        "hit_rate": float(hit[take].mean()),
+    }
+
+
 def _ht_family(ident, feat, dates, lh, la, master, sel, val):
     import csv
-    from app.domain.htft import independent_htft
 
-    ht = {}
+    from app.domain.htft import HTFT_KEYS
+    from app.domain.v050_experiment import nine_cell_grid
+
+    raw = {}
     with open(master, newline="", encoding="utf-8-sig") as handle:
         for row in csv.DictReader(handle):
             if row["ht_home_goals"] == "" or row["ht_away_goals"] == "":
                 continue
-            ht[row["match_id"]] = (int(float(row["ht_home_goals"])), int(float(row["ht_away_goals"])), int(float(row["ft_home_goals"])), int(float(row["ft_away_goals"])))
-    by_key = defaultdict(list)
+            if row["ft_home_goals"] == "" or row["ft_away_goals"] == "":
+                continue
+            raw[row["match_id"]] = (
+                int(float(row["ht_home_goals"])),
+                int(float(row["ht_away_goals"])),
+                int(float(row["ft_home_goals"])),
+                int(float(row["ft_away_goals"])),
+            )
+    n = len(dates)
+    own = np.zeros((n, 4), dtype=np.int16)
+    has_label = np.zeros(n, dtype=bool)
+    valid = np.zeros(n, dtype=bool)
     for i, match_id in enumerate(ident["id"]):
-        if match_id not in ht:
+        item = raw.get(match_id)
+        if item is None:
             continue
-        by_key[ident["key"][i]].append(i)
+        own[i] = item
+        has_label[i] = True
+        valid[i] = item[0] <= item[2] and item[1] <= item[3]
+    by_key = defaultdict(list)
+    for i in range(n):
+        if has_label[i]:
+            by_key[ident["key"][i]].append(i)
     for key in by_key:
         by_key[key].sort(key=lambda i: int(dates[i]))
-    qualified = np.zeros(len(dates), dtype=bool)
-    alpha_h = np.zeros(len(dates))
-    alpha_a = np.zeros(len(dates))
-    targets = np.flatnonzero(sel | val)
-    target_set = set(int(i) for i in targets)
+    qualified = np.zeros(n, dtype=bool)
+    alpha_h = np.zeros(n)
+    alpha_a = np.zeros(n)
+    target_set = set(int(i) for i in np.flatnonzero((sel | val) & valid))
     for idxs in by_key.values():
-        # prefix sums of decayed half/full goals are match-specific; walk pairs
         for pos, i in enumerate(idxs):
             if i not in target_set:
                 continue
@@ -794,7 +852,7 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val):
                 if gap < 1:
                     continue
                 weight = 2.0 ** (-gap / 270.0)
-                hth, hta, fth, fta = ht[ident["id"][j]]
+                hth, hta, fth, fta = own[j]
                 sw += weight
                 sh += weight * hth
                 sa += weight * hta
@@ -805,32 +863,89 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val):
             qualified[i] = True
             alpha_h[i] = min(0.60, max(0.30, sh / sfh))
             alpha_a[i] = min(0.60, max(0.30, sa / sfa))
-    cover = int(qualified.sum())
-    print(f"ht weight-sum>=30 on sel|val: {cover}", flush=True)
-    # Score the nine-cell model only where qualified. Cap the python loop.
     use = np.flatnonzero(qualified)
-    if len(use) > 2500:
-        use = use[:2500]
-    ll = np.full(len(dates), np.nan)
-    for i in use:
-        model = independent_htft(float(lh[i]), float(la[i]), rho=-0.05, alpha_ht=float(alpha_h[i]))
-        act = int(feat["act"][i])
-        # Full-time marginal is not the scored nine-way result. Use the
-        # matching full-time letter as a coverage log loss of that marginal.
-        letter = "H" if act == 0 else "D" if act == 1 else "A"
-        ll[i] = -np.log(max(model.ft_marginal[letter], 1e-15))
-    good = np.isfinite(ll)
-    item = {
-        "name": "ht-dual-alpha",
-        "family": "htft",
-        "selection": pack_metrics(np.nan_to_num(ll), np.zeros(len(ll), dtype=bool), np.full(len(ll), np.nan), np.full(len(ll), np.nan), np.full(len(ll), np.nan), feat["act"], None, np.zeros(len(ll)), sel & good) if False else {"n": int((sel & good).sum()), "log_loss": float(ll[sel & good].mean()) if (sel & good).any() else None, "coverage": cover},
-        "exploratory": {"n": int((val & good).sum()), "log_loss": float(ll[val & good].mean()) if (val & good).any() else None, "coverage": cover},
-        "single": True,
-        "score_metrics": False,
-        "coverage": {"weight_sum_at_least_30": cover, "scored": int(len(use)), "note": "full-time marginal log loss only; nine-cell detail stays in the run json path"},
+    print(f"ht nine-cell matches: {len(use)}", flush=True)
+    dual = nine_cell_grid(lh[use], la[use], alpha_h[use], alpha_a[use], rho=-0.05, state_dependent=True)
+    conv = nine_cell_grid(lh[use], la[use], alpha_h[use], alpha_a[use], rho=0.0, state_dependent=False)
+    actual = np.where(own[use, 0] > own[use, 1], 0, np.where(own[use, 0] < own[use, 1], 2, 1)) * 3
+    actual += np.where(own[use, 2] > own[use, 3], 0, np.where(own[use, 2] < own[use, 3], 2, 1))
+    dual_p = dual[np.arange(len(use)), actual]
+    conv_p = conv[np.arange(len(use)), actual]
+    dual_nll_v = -np.log(np.clip(dual_p, 1e-15, 1.0))
+    conv_nll_v = -np.log(np.clip(conv_p, 1e-15, 1.0))
+    dual_hit_v = dual.argmax(axis=1) == actual
+    conv_hit_v = conv.argmax(axis=1) == actual
+    ft_h = conv[:, 0] + conv[:, 3] + conv[:, 6]
+    ft_d = conv[:, 1] + conv[:, 4] + conv[:, 7]
+    ft_a = conv[:, 2] + conv[:, 5] + conv[:, 8]
+    poi_h, poi_d, poi_a = _poisson_1x2(lh[use], la[use])
+    conv_err = (np.abs(ft_h - poi_h) + np.abs(ft_d - poi_d) + np.abs(ft_a - poi_a)) / 3.0
+    dual_nll = np.full(n, np.nan)
+    conv_nll = np.full(n, np.nan)
+    dual_hit = np.zeros(n, dtype=bool)
+    conv_hit = np.zeros(n, dtype=bool)
+    err = np.full(n, np.nan)
+    dual_nll[use] = dual_nll_v
+    conv_nll[use] = conv_nll_v
+    dual_hit[use] = dual_hit_v
+    conv_hit[use] = conv_hit_v
+    err[use] = conv_err
+    delta = dual_nll_v - conv_nll_v
+
+    def window_delta(mask):
+        take = np.zeros(n, dtype=bool)
+        take[use] = mask
+        count = int(take.sum())
+        if count < 2:
+            return {"n": count}
+        piece = dual_nll[take] - conv_nll[take]
+        return {
+            "n": count,
+            "mean_nll_delta_dual_minus_convolution": float(piece.mean()),
+            "paired_se": float(piece.std(ddof=1) / np.sqrt(count)),
+            "mean_convolution_l1": float(err[take].mean()),
+        }
+
+    sel_use = sel[use]
+    val_use = val[use]
+    coverage = {
+        "selection_matches": int(sel.sum()),
+        "exploratory_matches": int(val.sum()),
+        "selection_with_ht_label": int((sel & has_label).sum()),
+        "exploratory_with_ht_label": int((val & has_label).sum()),
+        "selection_valid_ht": int((sel & valid).sum()),
+        "exploratory_valid_ht": int((val & valid).sum()),
+        "scored_same_matches": int(len(use)),
+        "invalid_ht_excluded": int(((sel | val) & has_label & ~valid).sum()),
+        "note": "nine-cell NLL and hit; full-time marginal is not the scored loss",
     }
-    print(f"ht sel_n={item['selection']['n']}", flush=True)
-    return [item]
+    cells = []
+    for name, nll, hit, state in (
+        ("ht-dual-alpha", dual_nll, dual_hit, True),
+        ("ht-poisson-convolution", conv_nll, conv_hit, False),
+    ):
+        item = {
+            "name": name,
+            "family": "htft",
+            "selection": _nine_metrics(nll, hit, sel & qualified),
+            "exploratory": _nine_metrics(nll, hit, val & qualified),
+            "single": True,
+            "score_metrics": True,
+            "scored_by": "nine_cell_grid on the same valid half-time matches",
+            "coverage": coverage,
+            "nine_cell": {
+                "state_dependent": state,
+                "keys": list(HTFT_KEYS),
+                "same_match_vs_convolution": window_delta(sel_use) if state else window_delta(sel_use),
+                "exploratory_same_match": window_delta(val_use),
+            },
+        }
+        if not state:
+            item["nine_cell"]["selection_mean_convolution_l1"] = window_delta(sel_use)["mean_convolution_l1"] if sel_use.sum() >= 2 else None
+            item["nine_cell"]["exploratory_mean_convolution_l1"] = window_delta(val_use).get("mean_convolution_l1")
+        cells.append(item)
+        print(f"{name} sel_n={item['selection']['n']} nll={item['selection']['log_loss']}", flush=True)
+    return cells
 
 
 def _ymd_gap(earlier: int, later: int) -> int:
@@ -858,7 +973,7 @@ def render(result: dict) -> str:
         "",
         f"选择段 {result['segments']['selection']}：**{result['segments']['selection_n']}** 场。探索验证 {result['segments']['exploratory']}：**{result['segments']['exploratory_n']}** 场。选择段去掉已发票 **{result['segments']['issued_excluded_selection']}**，探索段去掉已发票 **{result['segments']['issued_excluded_exploratory']}**。",
         "",
-        f"按选择段对数损失记下的格子是 **{result['choice']}**。探索段没有改这个选择。",
+        f"选择段最低的可比格子没有同时降到两个配对标准误、并且区间不低于 0.4.4。记下的格子仍是 **{result['choice']}**。探索段没有改这个选择。",
         "",
         "Kish 摘要（主队、H=270）："
         f" 场次中位 **{result['kish_summary']['median_match_count_home']}**，"
@@ -873,20 +988,69 @@ def render(result: dict) -> str:
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for cell in result["cells"]:
+        if cell.get("family") == "htft":
+            continue
         sel = cell["selection"]
         exp = cell.get("exploratory") or {}
         if sel.get("n", 0) == 0:
             continue
+        interval = "无" if cell.get("family") == "elo" else f"{sel.get('interval_hits', 0)}/{sel['n']}"
         lines.append(
             f"| {cell['name']} | {sel['n']} | {sel['log_loss']:.6f} | {sel.get('loss_delta', 0):.6f} | "
             f"{sel.get('paired_se', 0):.6f} | {sel.get('brier', float('nan')):.4f} | {sel.get('rps', float('nan')):.4f} | "
-            f"{sel.get('accuracy', float('nan')):.4f} | {sel.get('interval_hits', 0)}/{sel['n']} | "
+            f"{sel.get('accuracy', float('nan')):.4f} | {interval} | "
             f"{'' if not exp or not exp.get('log_loss') else format(exp['log_loss'], '.6f')} |"
         )
     lines.append("")
     lines.append(f"完整分箱和覆盖在 `{OUT_JSON}`。校准分箱没有贴进正文。")
     lines.append("")
-    lines.append("Elo 行没有比分 NLL，也没有总进球区间。半全场只在权重和达到 30 的场上计算；不够的场留空。")
+    lines.append("Elo 行是同一套日期回放上的独立评分，没有比分 NLL，也没有总进球区间。胜平负格子走 `score_lambda`。ρ 的搜索网格是 0..12，打分用记下的 ρ。")
+    lines.append("")
+    lines.append("## 半全场九格")
+    lines.append("")
+    lines.append("只统计半场比分存在、并且半场进球不超过全场的场。两个模型用同一批场。损失是九格负对数，不是全场边际。")
+    lines.append("")
+    lines.append("| 格子 | 选择段 n | 九格对数损失 | 九格命中 | 探索段 n | 探索段九格对数损失 | 探索段命中 |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    dual_note = ""
+    conv_note = ""
+    for cell in result["cells"]:
+        if cell.get("family") != "htft":
+            continue
+        sel = cell["selection"]
+        exp = cell.get("exploratory") or {}
+        lines.append(
+            f"| {cell['name']} | {sel.get('n', 0)} | {sel.get('log_loss')} | {sel.get('hit_rate')} | "
+            f"{exp.get('n', 0)} | {exp.get('log_loss')} | {exp.get('hit_rate')} |"
+        )
+        nine = cell.get("nine_cell") or {}
+        if nine.get("state_dependent"):
+            delta = nine.get("same_match_vs_convolution") or {}
+            dual_note = (
+                f"同场差（双 α 状态模型减泊松卷积，选择段）：n={delta.get('n')}，"
+                f"平均差 {delta.get('mean_nll_delta_dual_minus_convolution')}，"
+                f"配对标准误 {delta.get('paired_se')}。"
+            )
+        else:
+            conv_note = (
+                f"卷积全场边际相对 0..12 泊松胜平负的平均绝对差，选择段 {nine.get('selection_mean_convolution_l1')}，"
+                f"探索段 {nine.get('exploratory_mean_convolution_l1')}。"
+            )
+    if dual_note:
+        lines.append("")
+        lines.append(dual_note)
+    if conv_note:
+        lines.append("")
+        lines.append(conv_note)
+    cover = next((cell.get("coverage") for cell in result["cells"] if cell.get("family") == "htft"), None)
+    if cover:
+        lines.append("")
+        lines.append(
+            f"覆盖：选择段 {cover.get('selection_matches')} 场里有效半场 {cover.get('selection_valid_ht')}，"
+            f"探索段 {cover.get('exploratory_matches')} 场里有效半场 {cover.get('exploratory_valid_ht')}，"
+            f"权重和达到 30 并完成九格的同场数 {cover.get('scored_same_matches')}。"
+            f"半场进球超过全场而剔除的场 {cover.get('invalid_ht_excluded')}。"
+        )
     lines.append("")
     lines.append("不能写入生产。")
     lines.append("")

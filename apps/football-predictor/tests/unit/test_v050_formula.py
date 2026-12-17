@@ -36,6 +36,8 @@ from app.domain.v050_experiment import (
     estimate_rho,
     experimental_flags,
     half_alphas,
+    htft_two_alpha,
+    nine_cell_grid,
     league_key,
     match_fit,
     n_effective,
@@ -887,3 +889,19 @@ def test_default_path_matches_044_constants() -> None:
     assert out.experimental == tuple()
     assert out.model_version == "poisson-dc-0.5.0-experimental"
     assert "未接" in ELO_EXISTING_MODULE_NOTE
+
+
+def test_nine_cell_grid_matches_state_model_and_sums_to_one() -> None:
+    from app.domain.htft import HTFT_KEYS
+
+    dual = nine_cell_grid([1.4, 1.1], [1.05, 0.9], [0.45, 0.42], [0.45, 0.51], rho=-0.05, state_dependent=True)
+    conv = nine_cell_grid([1.4], [1.05], [0.45], [0.48], rho=0.0, state_dependent=False)
+    assert dual.shape == (2, 9)
+    assert np.allclose(dual.sum(axis=1), 1.0)
+    assert np.allclose(conv.sum(axis=1), 1.0)
+    ref = htft_two_alpha(1.4, 1.05, 0.45, 0.45, rho=-0.05)
+    for index, key in enumerate(HTFT_KEYS):
+        assert dual[0, index] == np.float64(ref[key]) or abs(dual[0, index] - ref[key]) < 1e-9
+    other = htft_two_alpha(1.1, 0.9, 0.42, 0.51, rho=-0.05)
+    for index, key in enumerate(HTFT_KEYS):
+        assert abs(dual[1, index] - other[key]) < 1e-9

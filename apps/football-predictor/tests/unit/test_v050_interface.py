@@ -60,9 +60,10 @@ def test_golden_matches_default_predict() -> None:
     assert got["path"] == "default"
     assert got["experiment_id"] is None
     assert got["model_version"] == "poisson-dc-0.4.4"
-    assert got["elo_1x2"] is None
+    assert got["elo_1x2"] is not None
+    assert got["elo_home_rating"] is not None
+    assert got["elo_away_rating"] is not None
     assert locked["adjunct_not_from_service"]["elo"]["probs"] is not None
-    assert got["elo_1x2"] != locked["adjunct_not_from_service"]["elo"]["probs"]
 
 
 def test_default_constants_stay_on_044() -> None:
@@ -79,8 +80,8 @@ def test_sources_do_not_pretend_service_emits_elo_or_poisson_1x2() -> None:
     bundle = predict(*module.build_case())
     assert "PredictMatch.one_x_two" in bundle.sources["dixon_coles_1x2"]
     assert "does not emit" in bundle.sources["poisson_1x2"]
-    assert "does not compute Elo" in bundle.sources["elo_1x2"]
-    assert bundle.elo_1x2 is None
+    assert "PredictMatch does not emit Elo" in bundle.sources["elo_1x2"]
+    assert bundle.elo_1x2 is not None
     assert bundle.poisson_1x2 is not None
     assert bundle.dixon_coles_1x2 is not None
 
@@ -319,9 +320,84 @@ def test_evaluate_is_separate_and_has_no_stake() -> None:
     assert scored["result"] == "H"
     assert scored["log_loss_dixon_coles"] is not None
     assert scored["log_loss_poisson"] is not None
-    assert scored["log_loss_elo"] is None
+    assert scored["log_loss_elo"] is not None
     assert "stake" not in scored
-    assert bundle.elo_1x2 is None
+    assert bundle.elo_1x2 is not None
+
+
+def test_elo_stays_empty_when_a_team_is_unseen() -> None:
+    module = _loader()
+    match, rows = module.build_case()
+    unseen = predict(
+        MatchSpec(
+            match_id="unseen",
+            match_date=match.match_date,
+            league_id=match.league_id,
+            league=match.league,
+            season=match.season,
+            home_team=match.home_team,
+            away_team="Never Played",
+            country=match.country,
+            kickoff_at=match.kickoff_at,
+            handicap_line=match.handicap_line,
+        ),
+        rows,
+    )
+    assert unseen.elo_home_rating is not None
+    assert unseen.elo_away_rating is None
+    assert unseen.elo_1x2 is None
+
+
+def test_history_golden_is_old_service_not_a_self_check() -> None:
+    path = ROOT / "tests/fixtures/v050_history_golden.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["old_commit"].startswith("58dc23b")
+    assert data["master_sha256"]
+    assert "build_v050_history_golden.py" in data["command"]
+    kinds = {item["kind"] for item in data["slices"]}
+    assert "cup-no-history" in kinds
+    assert sum(1 for item in data["slices"] if item["kind"] == "league-half-time") >= 3
+    for item in data["slices"]:
+        assert "58dc23b domain" in item["old_service"]["source"]
+        assert "jc20261216_v044" in item["old_report"]["source"]
+        assert "probability_api" in item["current"]["source"]
+        assert item["charts_excluded_from_service"] is True
+        for gap in item["current_minus_old_service"].values():
+            assert gap == 0.0
+        if item["current"]["probability_status"] == "OK":
+            assert item["current"]["elo_1x2"] is not None
+            assert item["current"]["htft"] is not None
+            assert set(item["current"]["dixon_coles_1x2"]) == set("HDA")
+            assert item["current"]["handicap_service"]
+        else:
+            assert item["current"]["elo_1x2"] is None
+    master = Path(
+        "/cursor/stores/bc-3dc8f946-d45c-4e51-b014-41b848a980e7/"
+        "football-backtest-2025-2026/processed/matches_master.csv"
+    )
+    if not master.is_file():
+        return
+    import hashlib
+
+    digest = hashlib.sha256(master.read_bytes()).hexdigest()
+    if digest != data["master_sha256"]:
+        return
+    spec = importlib.util.spec_from_file_location(
+        "build_v050_history_golden", ROOT / "scripts" / "build_v050_history_golden.py"
+    )
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    fresh = {item["match_id"]: item for item in builder.current_predict(builder.load_raw())}
+    for item in data["slices"]:
+        got = fresh[item["match_id"]]
+        assert got["probability_status"] == item["old_service"]["probability_status"]
+        if got["probability_status"] != "OK":
+            assert got["elo_1x2"] is None
+            continue
+        assert got["lambda_home"] == pytest.approx(item["old_service"]["lambda_home"], abs=1e-12)
+        assert got["dixon_coles_1x2"]["H"] == pytest.approx(item["old_service"]["dixon_coles_1x2"]["H"], abs=1e-12)
+        assert got["elo_home_rating"] == pytest.approx(item["old_service"]["elo_home_rating"], abs=1e-9)
+        assert got["htft"]["HH"] == pytest.approx(item["old_service"]["htft"]["HH"], abs=1e-12)
 
 
 def test_structural_elo_matches_store_module_when_present() -> None:

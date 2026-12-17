@@ -133,6 +133,8 @@ class ProbabilityBundle:
     handicap_full_grid: Optional[dict[str, float]] = None
     tail: Optional[float] = None
     poisson_tail: Optional[float] = None
+    elo_home_rating: Optional[float] = None
+    elo_away_rating: Optional[float] = None
     htft: Optional[dict[str, float]] = None
     alpha: Optional[float] = None
     alpha_home: Optional[float] = None
@@ -364,6 +366,61 @@ def _team_count(used: Sequence[_Used], team: str, venue: Optional[str]) -> int:
     return total
 
 
+def _independent_elo(used: Sequence[_Used], match: MatchSpec):
+    """Replay the filtered rows. Same-day rows already admitted are finished before the fixture."""
+    rating: dict[str, float] = {}
+    seen: set[str] = set()
+    draws = 0
+    played = 0
+    season_first: dict[str, str] = {}
+    for item in used:
+        if not item.row.match_date:
+            continue
+        name = canonical_season_name(match.league, item.row.season)
+        if name not in season_first or item.row.match_date < season_first[name]:
+            season_first[name] = item.row.match_date
+    index = 0
+    rows = [item.row for item in used if item.row.match_date]
+    while index < len(rows):
+        day = rows[index].match_date
+        group = []
+        while index < len(rows) and rows[index].match_date == day:
+            group.append(rows[index])
+            index += 1
+        if any(season_first.get(canonical_season_name(match.league, row.season)) == day for row in group):
+            for team in list(seen):
+                rating[team] = 1500.0 + 1.0 * (rating[team] - 1500.0)
+        for row in group:
+            rating.setdefault(row.home_team, 1500.0)
+            rating.setdefault(row.away_team, 1500.0)
+            expected = 1.0 / (1.0 + 10 ** (-((rating[row.home_team] + 60.0) - rating[row.away_team]) / 400.0))
+            if row.ft_home > row.ft_away:
+                score = 1.0
+            elif row.ft_home == row.ft_away:
+                score = 0.5
+                draws += 1
+            else:
+                score = 0.0
+            rating[row.home_team] = rating[row.home_team] + 20.0 * (score - expected)
+            rating[row.away_team] = rating[row.away_team] + 20.0 * ((1.0 - score) - (1.0 - expected))
+            seen.add(row.home_team)
+            seen.add(row.away_team)
+            played += 1
+    home_rating = rating[match.home_team] if match.home_team in seen else None
+    away_rating = rating[match.away_team] if match.away_team in seen else None
+    if home_rating is None or away_rating is None:
+        return home_rating, away_rating, None
+    base = 0.28 if played < 30 else _clip(draws / played, 0.15, 0.40)
+    probs = structural_elo_probs(
+        rating[match.home_team],
+        rating[match.away_team],
+        home_points=60.0,
+        draw_base=base,
+        draw_slope=0.8,
+    )
+    return rating[match.home_team], rating[match.away_team], probs
+
+
 def structural_elo_probs(
     elo_home: float,
     elo_away: float,
@@ -418,7 +475,7 @@ def predict(
         "lambda": "app.domain.strength expected_goals and build_weighted_prekick_index",
         "dixon_coles_1x2": "full_grid marginal of build_dixon_coles_matrix; this is PredictMatch.one_x_two",
         "poisson_1x2": "full_grid marginal with rho=0; PredictMatch.one_x_two does not emit this",
-        "elo_1x2": "absent; PredictMatch does not compute Elo",
+        "elo_1x2": "independent replay on the same filtered history; PredictMatch does not emit Elo",
         "handicap_service": "handicap_three_way_probs with TailScoreProxy(9,9); PredictMatch handicap",
         "handicap_full_grid": "each full_grid cell settled on its own score; not the service handicap",
         "tail": "ScoreMatrix.tail_prob after the 0..20 grid is renormalized to 1",
@@ -437,7 +494,7 @@ def predict(
         "The 0..20 grid is renormalized, so there is no mass beyond 20.",
         "Half-time alpha uses every included league row with a half-time score, not the three-season window.",
         "PredictMatch may replace a short half-time sample with LeagueHtPrior. This function does not.",
-        "Elo stays empty. Report Elo is a separate structural formula.",
+        "Elo on this interface is an independent replay. PredictMatch still does not emit Elo. Missing rating stays empty.",
     ]
     history_used = [
         {"match_id": item.row.match_id, "weight_reason": item.reason, "same_day_weight": item.weight_override}
@@ -459,6 +516,10 @@ def predict(
     n_home = _team_count(used, match.home_team, "home" if split_venue else None)
     n_away = _team_count(used, match.away_team, "away" if split_venue else None)
     if n_league < MIN_LEAGUE or n_home < MIN_TEAM or n_away < MIN_TEAM:
+        elo_h, elo_a, elo_p = _independent_elo(used, match)
+        base.elo_home_rating = elo_h
+        base.elo_away_rating = elo_a
+        base.elo_1x2 = elo_p
         return base
 
     starts = [
@@ -468,6 +529,15 @@ def predict(
     ]
     starts.append((canonical_season_name(match.league, match.season), match.match_date))
     window = set(open_seasons(tuple(starts), match.match_date, SEASON_WINDOW))
+    windowed = [
+        item
+        for item in used
+        if item.row.match_date and canonical_season_name(match.league, item.row.season) in window
+    ]
+    elo_h, elo_a, elo_p = _independent_elo(windowed, match)
+    base.elo_home_rating = elo_h
+    base.elo_away_rating = elo_a
+    base.elo_1x2 = elo_p
     weighted_rows = []
     weights: list[float] = []
     for item in used:
