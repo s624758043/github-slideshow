@@ -1,0 +1,20 @@
+{
+  "schema": "rc050-phase2-registration-v1",
+  "launch_authorized": false,
+  "mode": "formal",
+  "registration_id": null,
+  "approved_at": null,
+  "valid_until": null,
+  "runtime_sha256": null,
+  "source_registry_sha256": null,
+  "storage": {"root": null, "marker_sha256": null, "landing_root": null, "trust_root": null},
+  "qualified": [],
+  "tasks": {
+    "fixtures": {"authorized": false, "windows_sid": null},
+    "predict": {"authorized": false, "windows_sid": null},
+    "results": {"authorized": false, "windows_sid": null},
+    "quality": {"authorized": false, "windows_sid": null},
+    "evaluate": {"authorized": false, "windows_sid": null},
+    "sync": {"authorized": false, "windows_sid": null}
+  }
+}

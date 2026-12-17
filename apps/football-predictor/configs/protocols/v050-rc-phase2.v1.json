@@ -1,0 +1,17 @@
+{
+  "schema": "rc050-phase2-policy-v1",
+  "phase1_base": "b10eb18c20489fa6c545228543fcb41240e72a35",
+  "timezone": "Asia/Shanghai",
+  "start": "next_full_beijing_day_after_first_authorized_run",
+  "seal": "first_committed_qualifying_results_batch_per_line",
+  "issue_horizon_hours": 24,
+  "htft": "private_prekick_forecast_with_30_history_then_valid_target_label_required",
+  "promotion": false,
+  "lines": {
+    "hda": {"matches": 500, "leagues": 8, "months": 2},
+    "htft": {"matches": 300, "leagues": 6, "months": 2},
+    "score": {"matches": 500, "leagues": 8, "months": 2},
+    "totals": {"matches": 500, "leagues": 8, "months": 2}
+  },
+  "health_max_age_hours": {"fixtures": 36, "predict": 3, "results": 36, "quality": 6, "evaluate": 36, "sync": 6}
+}
