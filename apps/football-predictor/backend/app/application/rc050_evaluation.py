@@ -12,19 +12,14 @@ from statistics import stdev
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.application.rc050_config import ARMS, load_config
 from app.application.rc050_inputs import clock
 
 
 HDA = ("H", "D", "A")
 INTERVALS = ("0-1", "2-3", "4+")
 HTFT = tuple(half + full for half in HDA for full in HDA)
-ELO_MODELS = (
-    "production_baseline",
-    "shadow_elo_k25",
-    "shadow_elo_k30",
-    "shadow_elo_slope060",
-    "shadow_elo_slope050",
-)
+ELO_MODELS = tuple(ARMS)
 DC_REFERENCE = "production_dc"
 HTFT_MODELS = ("single_alpha", "dual_alpha", "independent_convolution")
 LOSS_METRICS = ("log_loss", "brier", "rps")
@@ -178,7 +173,7 @@ def _losses(rows: list[_Scored]) -> dict:
     }
 
 
-def _hda_metrics(rows: list[_Scored]) -> dict:
+def _hda_metrics(rows: list[_Scored], bucket_counts) -> dict:
     n = len(rows)
     top = [(row.probabilities[row.top], row.hit) for row in rows]
     by_class = {
@@ -208,7 +203,7 @@ def _hda_metrics(rows: list[_Scored]) -> dict:
                     for i, label in enumerate(HDA)
                 },
             }
-            for width in (10, 20)
+            for width in bucket_counts
         },
     }
 
@@ -276,11 +271,11 @@ def _group(rows: list[dict], *dimensions: str) -> dict[tuple[str, ...], list[dic
     return dict(sorted(groups.items()))
 
 
-def _hda_block(rows: list[dict]) -> dict:
+def _hda_block(rows: list[dict], bucket_counts) -> dict:
     return {
         "n": len(rows),
         "models": {
-            model: _hda_metrics([row["scores"][model] for row in rows])
+            model: _hda_metrics([row["scores"][model] for row in rows], bucket_counts)
             for model in (*ELO_MODELS, DC_REFERENCE)
         },
     }
@@ -332,7 +327,47 @@ def _htft_report(rows: list[dict]) -> dict:
     return {"n": n, "keys": [row["key"] for row in rows], "models": models, "paired": comparisons}
 
 
-def evaluate(predictions: list[dict], settlements: list[dict], *, formal_window_complete: bool) -> dict:
+def _fixture_day(fixture, zone):
+    return (clock(fixture["kickoff_at"]).astimezone(zone).date()
+            if fixture.get("kickoff_at") else date.fromisoformat(fixture["match_date"]))
+
+
+def _hda_input(prediction, settlement):
+    ft, ft_reason = _goals(settlement, "ft") if settlement is not None else (None, "missing_settlement")
+    if ft is None:
+        return ft, ft_reason, None, ft_reason
+    probs = _vectors(prediction.get("elo"), ELO_MODELS, HDA)
+    if len(probs) != len(ELO_MODELS):
+        return ft, None, None, "missing_or_invalid_elo_probabilities"
+    dc = _vector(prediction.get("dc"), HDA)
+    if dc is None:
+        return ft, None, None, "missing_or_invalid_dc_probabilities"
+    return ft, None, probs | {DC_REFERENCE: dc}, None
+
+
+def thresholds(rules):
+    return {key: rules[field] for key, field in
+            (("matches", "same_match_min"), ("leagues", "league_min"), ("months", "month_min"))}
+
+
+def common_coverage(predictions, settlements, *, rules):
+    """Pre-seal membership/counts only. No loss, hits, calibration, or model comparison."""
+    predicted = _index(predictions, "prediction")
+    settled = _index(settlements, "settlement")
+    zone = ZoneInfo(rules["timezone"])
+    keys, leagues, months = [], set(), set()
+    for key, prediction in sorted(predicted.items()):
+        _, _, probs, _ = _hda_input(prediction, settled.get(key))
+        if probs is not None:
+            fixture = prediction["fixture"]
+            keys.append(key)
+            leagues.add((fixture["country"], fixture["league_id"]))
+            months.add(_fixture_day(fixture, zone).isoformat()[:7])
+    return keys, {"matches": len(keys), "leagues": len(leagues), "months": len(months)}
+
+
+def evaluate(predictions: list[dict], settlements: list[dict], *, formal_window_complete: bool,
+             rules=None) -> dict:
     """Return JSON-ready HDA, frozen DC totals, HTFT, coverage, and formal readiness.
 
     HDA compares all five Elo forecasts and the numeric DC reference on the same fixtures.
@@ -343,6 +378,10 @@ def evaluate(predictions: list[dict], settlements: list[dict], *, formal_window_
     statistical checks authorize promotion. Inputs join only by canonical key; duplicate
     keys are errors, never extra observations or last-write-wins joins.
     """
+    if rules is None:
+        rules, _, _ = load_config()
+    zone = ZoneInfo(rules["timezone"])
+    bucket_counts = [round(1 / width) for width in rules["bin_widths"]]
     predicted = _index(predictions, "prediction")
     settled = _index(settlements, "settlement")
     hda_rows: list[dict] = []
@@ -355,28 +394,18 @@ def evaluate(predictions: list[dict], settlements: list[dict], *, formal_window_
 
     for key, prediction in sorted(predicted.items()):
         fixture = prediction["fixture"]
-        match_date = (clock(fixture["kickoff_at"]).astimezone(ZoneInfo("Asia/Shanghai")).date()
-                      if fixture.get("kickoff_at") else date.fromisoformat(fixture["match_date"]))
+        match_date = _fixture_day(fixture, zone)
         iso = match_date.isocalendar()
         dimensions = {
             name: match_date.isoformat()[:7] if name == "month" else str(fixture[name])
             for name in COVERAGE_DIMENSIONS
         }
         settlement = settled.get(key)
-        ft, ft_reason = (
-            _goals(settlement, "ft") if settlement is not None else (None, "missing_settlement")
-        )
+        ft, ft_reason, probs, hda_failure = _hda_input(prediction, settlement)
         ht, target_reason = _target_ht(settlement, ft)
 
-        probs = _vectors(prediction.get("elo"), ELO_MODELS, HDA)
-        dc = _vector(prediction.get("dc"), HDA)
-        if ft is None:
-            assert ft_reason is not None
-            hda_exclusions[ft_reason] += 1
-        elif len(probs) != len(ELO_MODELS):
-            hda_exclusions["missing_or_invalid_elo_probabilities"] += 1
-        elif dc is None:
-            hda_exclusions["missing_or_invalid_dc_probabilities"] += 1
+        if hda_failure:
+            hda_exclusions[hda_failure] += 1
         else:
             actual_ft = _result(ft)
             hda_rows.append({
@@ -385,7 +414,7 @@ def evaluate(predictions: list[dict], settlements: list[dict], *, formal_window_
                 "iso_week": f"{iso.year:04d}-W{iso.week:02d}",
                 "scores": {
                     model: _score(vector, actual_ft)
-                    for model, vector in (probs | {DC_REFERENCE: dc}).items()
+                    for model, vector in probs.items()
                 },
             })
             if (intervals := _vector(prediction.get("total_intervals"), INTERVALS)) is not None:
@@ -443,21 +472,23 @@ def evaluate(predictions: list[dict], settlements: list[dict], *, formal_window_
     by_week = _group(hda_rows, "iso_week")
     league_metrics: dict[str, dict] = {}
     for (country, league_id), rows in by_league.items():
-        league_metrics.setdefault(country, {})[league_id] = _hda_block(rows)
+        league_metrics.setdefault(country, {})[league_id] = _hda_block(rows, bucket_counts)
     baseline = [row["scores"][ELO_MODELS[0]] for row in hda_rows]
     hda_paired = {
         model: _loss_comparison([row["scores"][model] for row in hda_rows], baseline)
         for model in (*ELO_MODELS[1:], DC_REFERENCE)
     }
-    thresholds = {"matches": 500, "leagues": 8, "months": 2}
+    minimum = thresholds(rules)
     observed = {"matches": n, "leagues": len(by_league), "months": len(by_month)}
-    sample_minimum_met = all(observed[name] >= required for name, required in thresholds.items())
+    sample_minimum_met = all(observed[name] >= required for name, required in minimum.items())
     promotion_constraints = {}
     for model in ELO_MODELS[1:]:
         ll = hda_paired[model]["log_loss"]
         promotion_constraints[model] = {
             # A zero delta with zero SE is not an improvement.
-            "logloss_improves_by_2se": ll["delta"] < 0 and ll["delta"] <= -ll["two_se"]
+            "logloss_improves_by_2se": ll["delta"] < 0 and ll["delta"] <= (
+                -ll["se"] * rules["logloss_improvement_paired_se_multiple"]
+            )
             if ll["two_se"] is not None else None,
             "candidate_goal_interval_hits_non_regression": None,
             "candidate_goal_interval_reason": "ELO_HAS_NO_GOAL_INTERVAL_FORECAST",
@@ -468,10 +499,10 @@ def evaluate(predictions: list[dict], settlements: list[dict], *, formal_window_
         "hda": {
             "keys": [row["key"] for row in hda_rows],
             "exclusion_counts": dict(hda_exclusions),
-            "overall": _hda_block(hda_rows),
+            "overall": _hda_block(hda_rows, bucket_counts),
             "by_league": league_metrics,
-            "by_month": {label: _hda_block(rows) for (label,), rows in by_month.items()},
-            "by_iso_week": {label: _hda_block(rows) for (label,), rows in by_week.items()},
+            "by_month": {label: _hda_block(rows, bucket_counts) for (label,), rows in by_month.items()},
+            "by_iso_week": {label: _hda_block(rows, bucket_counts) for (label,), rows in by_week.items()},
             "calibration_min_bin_sample": MIN_BIN_SAMPLE,
             "paired_reference": ELO_MODELS[0],
             "paired": hda_paired,
@@ -498,7 +529,7 @@ def evaluate(predictions: list[dict], settlements: list[dict], *, formal_window_
         },
         "formal_readiness": {
             "window_complete": formal_window_complete,
-            "minimum": thresholds,
+            "minimum": minimum,
             "observed": observed,
             "sample_minimum_met": sample_minimum_met,
             "qualifies": mode == "formal" and formal_window_complete and sample_minimum_met,

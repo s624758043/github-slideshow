@@ -1,0 +1,17 @@
+{
+  "schema": "rc050-protocol-v2",
+  "model_set": "rc050-elo-v1",
+  "timezone": "Asia/Shanghai",
+  "start_policy": "next_full_local_day_after_registration",
+  "seal_policy": "first_committed_qualifying_settlement_batch",
+  "cohort_policy": "all_frozen_attempts_and_latest_unambiguous_actuals_at_seal",
+  "issue_horizon_hours": 24,
+  "same_match_min": 500,
+  "league_min": 8,
+  "month_min": 2,
+  "logloss_improvement_paired_se_multiple": 2,
+  "goal_interval_hits_may_drop": false,
+  "hda_order": ["H", "D", "A"],
+  "bin_widths": [0.10, 0.05],
+  "promotion": false
+}

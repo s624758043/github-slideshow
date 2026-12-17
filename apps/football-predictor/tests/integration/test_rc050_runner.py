@@ -1,11 +1,13 @@
 import hashlib
 import json
+import shutil
 import sqlite3
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
 import pytest
 
+from app.application import rc050_config as config
 from app.application import rc050_inputs as inputs
 from app.application import rc050_ledger as ledger
 from app.application import rc050_model as model
@@ -22,7 +24,7 @@ def test_end_to_end_smoke_separates_actuals_and_forecasts(tmp_path):
         assert len(rows) == len(actuals) == 3
         assert {r["key"] for r in rows} == {r["key"] for r in actuals}
         for row in rows:
-            assert tuple(sorted(row["elo"])) == tuple(sorted(dict(model.CONFIGS)))
+            assert tuple(sorted(row["elo"])) == tuple(sorted(config.ARMS))
             assert not set(("ft_home", "ft_away", "ht_home", "ht_away")) & row.keys()
             assert not set(("ft_home", "ft_away", "ht_home", "ht_away")) & row["fixture"].keys()
             snap = ledger.get(db, "snapshots", row["snapshot_sha256"])
@@ -40,11 +42,14 @@ def test_end_to_end_smoke_separates_actuals_and_forecasts(tmp_path):
         db.rollback()
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("DELETE FROM settlements")
-    assert out["coverage"]["failure_reason_counts"] == {"TARGET_HT_MISSING": 1, "HISTORICAL_HT_MISSING": 1}
+    assert out["status"]["status"] == "COLLECTING"
+    assert out["status"]["observed"] == {"matches": 3, "leagues": 2, "months": 1}
 
 
 def test_all_elo_variants_change_exactly_one_parameter():
-    params = {name: asdict(cfg) for name, cfg in model.CONFIGS}
+    _, arms, files = config.load_config()
+    assert len(files) == 6
+    params = {name: asdict(cfg) for name, cfg in arms}
     fixed = params.pop("production_baseline")
     assert fixed == {"k": 20, "home_points": 60, "gamma": 1, "draw_slope": 0.80}
     assert {name: {field: value for field, value in cfg.items() if value != fixed[field]}
@@ -53,6 +58,33 @@ def test_all_elo_variants_change_exactly_one_parameter():
                 "shadow_elo_slope060": {"draw_slope": 0.60},
                 "shadow_elo_slope050": {"draw_slope": 0.50},
             }
+
+
+def test_elo_reads_versioned_values_and_rejects_an_unauthorized_second_field(tmp_path):
+    root = tmp_path / "configs"
+    shutil.copytree(config.CONFIG_ROOT, root)
+    _, original, _ = config.load_config(root)
+    arm = root / "models/shadow_elo_k25.v1.json"
+    values = json.loads(arm.read_bytes())
+    values["elo"]["k"] = 26
+    arm.write_text(json.dumps(values))
+    _, changed, files = config.load_config(root)
+    assert files["models/shadow_elo_k25.v1.json"]["sha256"] == inputs.digest(arm.read_bytes())
+    issue = datetime.fromisoformat(ISSUE)
+    target = fixture("L1", "target", issue + timedelta(hours=2))
+    rows = [result(fixture("L1", str(i), issue - timedelta(days=i + 1)), (2, i % 2), (1, 0))
+            for i in range(32)]
+    manifest = bundle(tmp_path, "history", "results", rows, (issue - timedelta(hours=1)).isoformat())
+    admitted, _, _ = inputs.read_bundle(manifest, mode="synthetic", kind="results",
+                                        now=inputs.clock(ISSUE), sources={})
+    a = model.calculate(target, admitted, configs=original)
+    b = model.calculate(target, admitted, configs=changed)
+    assert [name for name in a["elo"] if a["elo"][name] != b["elo"][name]] == ["shadow_elo_k25"]
+    assert a["dc"] == b["dc"] and a["htft"] == b["htft"]
+    values["elo"]["draw_slope"] = 0.60
+    arm.write_text(json.dumps(values))
+    with pytest.raises(ValueError, match="UNAUTHORIZED_RC_ELO_CHANGE"):
+        config.load_config(root)
 
 
 def test_history_strict_availability_exact_identity_and_latest_version(tmp_path):
@@ -185,12 +217,14 @@ def test_raw_30_ht_gate_and_infeasible_rho_do_not_change_production_params(tmp_p
     assert model.DEFAULT_PARAMS["rho"] == -0.05
 
 
-def test_formal_evaluation_sealed_and_clock_override_forbidden(tmp_path, capsys):
+def test_formal_evaluation_hidden_and_clock_override_forbidden(tmp_path, capsys):
     db = tmp_path / "rc050-formal-test.sqlite3"
-    ledger.initialize(db, {"mode": "formal", "rules": runner.RULES, "code": runner._fingerprint(),
-                           "release_at": "2099-01-01T00:00:00+08:00"})
-    assert runner.main(["evaluate", "--db", str(db)]) == 2
-    assert json.loads(capsys.readouterr().err)["reason"] == "FORMAL_RESULTS_STILL_SEALED"
+    rules, arms, files = config.load_config()
+    ledger.initialize(db, {"mode": "formal", "rules": rules, "code": runner._fingerprint(),
+                           "config_files": files, "elo": {key: asdict(cfg) for key, cfg in arms},
+                           "starts_at": "2099-01-01T00:00:00+08:00"})
+    assert runner.main(["evaluate", "--db", str(db)]) == 0
+    assert set(json.loads(capsys.readouterr().out)) == {"mode", "status", "starts_at", "minimum", "observed"}
     assert runner.main(["evaluate", "--db", str(db), "--synthetic-at", POST]) == 2
     assert json.loads(capsys.readouterr().err)["reason"] == "NO_CLOCK_OVERRIDE_ON_FORMAL_LEDGER"
 

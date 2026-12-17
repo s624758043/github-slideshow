@@ -14,6 +14,8 @@ TABLES = {
     "predictions": "id TEXT PRIMARY KEY, body TEXT NOT NULL",
     "settlements": "id TEXT PRIMARY KEY, body TEXT NOT NULL",
     "audits": "id TEXT PRIMARY KEY, body TEXT NOT NULL",
+    "cohort_seal": "id TEXT PRIMARY KEY CHECK(id='1'), body TEXT NOT NULL",
+    "evaluation": "id TEXT PRIMARY KEY CHECK(id='1'), body TEXT NOT NULL",
 }
 
 
@@ -38,6 +40,12 @@ def initialize(path, protocol):
                     f"CREATE TRIGGER {name}_{action} BEFORE {action} ON {name} "
                     "BEGIN SELECT RAISE(ABORT, 'append-only RC ledger'); END"
                 )
+        for name in ("snapshots", "predictions", "settlements"):
+            db.execute(
+                f"CREATE TRIGGER {name}_frozen BEFORE INSERT ON {name} "
+                "WHEN EXISTS(SELECT 1 FROM cohort_seal) "
+                "BEGIN SELECT RAISE(ABORT, 'sealed RC cohort'); END"
+            )
         db.execute("INSERT INTO protocol VALUES (1, ?)", (canonical(protocol),))
 
 
@@ -66,6 +74,12 @@ def objects(db, table):
     if table not in TABLES:
         raise ValueError("UNKNOWN_TABLE")
     return [json.loads(body) for (body,) in db.execute(f"SELECT body FROM {table} ORDER BY id")]
+
+
+def keyed_objects(db, table):
+    if table not in TABLES:
+        raise ValueError("UNKNOWN_TABLE")
+    return {key: json.loads(body) for key, body in db.execute(f"SELECT id, body FROM {table} ORDER BY id")}
 
 
 def put(db, table, value, *, key=None):

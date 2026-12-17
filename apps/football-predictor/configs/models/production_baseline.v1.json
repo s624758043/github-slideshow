@@ -1,0 +1,5 @@
+{
+  "schema": "rc050-elo-v1",
+  "id": "production_baseline",
+  "elo": {"k": 20, "home_points": 60, "gamma": 1.0, "draw_slope": 0.80}
+}

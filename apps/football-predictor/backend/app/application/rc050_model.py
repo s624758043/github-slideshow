@@ -1,6 +1,5 @@
 """Isolated RC model math. Nothing here is called by PredictMatch."""
 
-from dataclasses import dataclass
 from itertools import groupby
 from math import exp, fsum
 
@@ -14,38 +13,22 @@ from app.domain.strength import (
     open_seasons,
 )
 
+from app.application.rc050_config import load_config
 from app.application.rc050_inputs import clock, day, label
-
-
-@dataclass(frozen=True)
-class EloConfig:
-    k: int = 20
-    home_points: int = 60
-    gamma: float = 1.0
-    draw_slope: float = 0.80
-
-
-CONFIGS = (
-    ("production_baseline", EloConfig()),
-    ("shadow_elo_k25", EloConfig(k=25)),
-    ("shadow_elo_k30", EloConfig(k=30)),
-    ("shadow_elo_slope060", EloConfig(draw_slope=0.60)),
-    ("shadow_elo_slope050", EloConfig(draw_slope=0.50)),
-)
 
 
 def _share(home, away, points):
     return 1.0 / (1.0 + 10 ** (-((home + points - away) / 400.0)))
 
 
-def _elo(fixture, rows):
+def _elo(fixture, rows, configs):
     """Replay proven publication times; simultaneous events share the pre-batch state."""
     def published(row):
         return max(clock(row["completed_at"]), clock(row["available_at"]))
 
     ordered = sorted(rows, key=lambda row: (published(row), row["season_id"], row["source_match_id"]))
     by_k = {}
-    for k, points, gamma in sorted({(cfg.k, cfg.home_points, cfg.gamma) for _, cfg in CONFIGS}):
+    for k, points, gamma in sorted({(cfg.k, cfg.home_points, cfg.gamma) for _, cfg in configs}):
         if gamma != 1.0:  # season regression is not in this locked RC experiment
             raise ValueError("UNSUPPORTED_ELO_SEASON_REGRESSION")
         state = {}
@@ -65,7 +48,7 @@ def _elo(fixture, rows):
         0.15, sum(r["ft_home"] == r["ft_away"] for r in rows) / len(rows)
     ))
     result = {}
-    for name, cfg in CONFIGS:
+    for name, cfg in configs:
         state = by_k[cfg.k, cfg.home_points, cfg.gamma]
         home, away = state[fixture["home_team_id"]], state[fixture["away_team_id"]]
         delta = (home + cfg.home_points - away) / 400.0
@@ -102,8 +85,10 @@ def _nine(lh, la, ah, aa, rho, multipliers):
     return {k: v / total for k, v in probs.items()}
 
 
-def calculate(fixture, admitted_history):
+def calculate(fixture, admitted_history, *, configs=None):
     """Compute on one frozen input. Calendar DC policy and strict Elo policy are distinct."""
+    if configs is None:
+        _, configs, _ = load_config()
     target_day = day(fixture["match_date"])
     team_h, team_a = fixture["home_team_id"], fixture["away_team_id"]
     # The runner has already enforced absolute information times. The true 0.4.4
@@ -176,7 +161,7 @@ def calculate(fixture, admitted_history):
     ox = one_x_two_from_matrix(matrix)
     totals = total_goals_probs(matrix)
     out.update(
-        elo=_elo(fixture, admitted_history),
+        elo=_elo(fixture, admitted_history, configs),
         dc={"H": ox.home, "D": ox.draw, "A": ox.away}, lambdas={"home": lh, "away": la},
         total_intervals={"0-1": totals["0"] + totals["1"], "2-3": totals["2"] + totals["3"],
                          "4+": sum(v for k, v in totals.items() if k not in ("0", "1", "2", "3"))},

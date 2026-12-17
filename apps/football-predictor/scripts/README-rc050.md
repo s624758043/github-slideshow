@@ -6,6 +6,7 @@ with `PYTHONPATH=backend` and the app's Python dependencies installed.
 
 ```sh
 PYTHONPATH=backend python3 scripts/v050_rc_smoke.py
+PYTHONPATH=backend python3 scripts/v050_rc_smoke.py --seal
 PYTHONPATH=backend python3 scripts/v050_rc.py verify-research /path/to/project-store
 ```
 
@@ -21,6 +22,7 @@ FOOTBALL_RC050_ENABLED=1 PYTHONPATH=backend python3 scripts/v050_rc.py collect \
   --db /shadow/rc050-study.sqlite3 --fixtures /capture/fixtures.json --history /capture/history.json
 PYTHONPATH=backend python3 scripts/v050_rc.py settle \
   --db /shadow/rc050-study.sqlite3 --actuals /capture/results.json
+PYTHONPATH=backend python3 scripts/v050_rc.py status --db /shadow/rc050-study.sqlite3
 PYTHONPATH=backend python3 scripts/v050_rc.py verify-run --db /shadow/rc050-study.sqlite3
 PYTHONPATH=backend python3 scripts/v050_rc.py evaluate --db /shadow/rc050-study.sqlite3
 ```
@@ -31,21 +33,35 @@ only issues for matches within 24 hours, with `cutoff <= issued_at < kickoff`.
 The first frozen prediction (or cold-start abstention) is immutable; reschedules
 after a freeze are recorded and mismatched results are not scored. A skipped
 or already-started match cannot be recreated from a result. `settle` appends
-separate verified result versions; `evaluate` uses the latest unambiguous one
-and cannot read formal scores through this entry before the release cutoff.
+separate verified result versions. Only the exact latest unambiguous version
+can count toward coverage. `status` and pre-seal `evaluate` return counts only;
+they never run the performance evaluator.
 Keep the raw evidence and ledger persistent and restrict access to settlement
 data during the lock. The clock override is synthetic-only.
 
 The formal league map is a JSON list of objects with `country`, `league_id`,
 and `source_name`, one official source per exact national league, at least
-eight before registration. `init` pins code, relevant runtime versions, the
-input hash seal, parameters, and a 56-day half-open window from the next full
-Beijing day (never before 2026-12-18 Beijing time) plus seven days for
-settlement. The fixed thresholds are ≥500 same-match outcomes, ≥8 leagues and
-≥2 Beijing calendar months, paired Log Loss improvement ≥2 SE, and no loss
-of goal-interval hits. Shared DC intervals are monitored but do not produce
-an Elo-specific interval test; an Elo arm cannot pass the full promotion rule.
-No automatic promotion or interim formal model scoring is implemented.
+eight before registration. `init` pins code, runtime versions, the research
+input hash seal, and the raw bytes and SHA-256 of all five
+`configs/models/*.v1.json` files and `configs/protocols/v050-rc.v2.json`.
+Those files are executable inputs. Even whitespace changes reject an existing
+ledger until the pinned files are restored. An existing ledger is never reset
+by `init`; the older RC ledger format is not reopened under this protocol.
+
+The cohort starts on the next full Beijing calendar day after registration.
+It has no preassigned end day or settlement grace deadline. Continue collecting
+while there are fewer than 500 common, settled H/D/A matches, 8 exact national
+league keys, or 2 Beijing kickoff months. The first settlement batch that
+meets all three minima seals **the entire batch** in the same SQLite transaction
+(so CSV order cannot decide which matches count), including forecast and
+settlement hashes and the exact common fixture IDs. Then no forecast, snapshot,
+or settlement can be appended. `evaluate` computes and writes one report;
+repeat calls return that exact cached report.
+
+Promotion still requires paired Log Loss improvement ≥2 SE and no loss of
+goal-interval hits. Shared DC intervals are monitored but do not produce an
+Elo-specific interval test; an Elo arm cannot pass the full promotion rule.
+No automatic promotion is implemented.
 
 ## Local input contract
 
