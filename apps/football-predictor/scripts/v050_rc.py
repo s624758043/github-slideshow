@@ -6,6 +6,15 @@ import os
 import platform
 import sqlite3
 import sys
+
+# Independent operator command on post-freeze checkouts. The normal runner
+# still hashes this entire file; use the frozen commit for old ledgers.
+if __name__ == "__main__" and sys.argv[1:2] == ["preflight"]:
+    sys.dont_write_bytecode = True
+    from v050_rc_preflight import main as evidence_preflight
+
+    raise SystemExit(evidence_preflight(sys.argv[2:]))
+
 from collections import defaultdict
 from dataclasses import asdict
 from datetime import datetime, time, timedelta, timezone
