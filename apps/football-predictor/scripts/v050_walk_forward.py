@@ -500,11 +500,25 @@ def main() -> int:
         )
         win["chosen_on_selection"] = True
 
-    # overall choice among family winners, by selection log loss
+    poisson_scored = grid.score_lambda(feat, base_lh, base_la, 0.0)
+    cells.append(
+        {
+            "name": "poisson-rho0",
+            "family": "poisson",
+            "selection": pack_metrics(
+                poisson_scored["ll"], poisson_scored["hit"], poisson_scored["ph"], poisson_scored["pd"], poisson_scored["pa"],
+                feat["act"], None, poisson_scored["ll"], sel,
+            ),
+            "exploratory": None,
+            "single": True,
+            "scored_by": "same pre-match λ as 0.4.4 with rho 0; own 1x2, not a Dixon-Coles delta",
+        }
+    )
+    # Dixon-Coles knobs only. Elo, Poisson and nine-cell keep their own baselines.
     comparable = [
         cell
         for cell in cells
-        if cell["family"] not in {"elo", "htft"} and cell["selection"].get("n") == int(sel.sum())
+        if cell["family"] not in {"elo", "htft", "poisson"} and cell["selection"].get("n") == int(sel.sum())
     ]
     baseline = next(c for c in cells if c["name"] == "half-life-270")
     baseline_sel = baseline["selection"]
@@ -882,7 +896,7 @@ def _elo_family(histories, ident, feat, dates, sel, val, base_ll):
         item = {
             "name": name,
             "family": "elo",
-            "selection": _elo_pack(ll, ph, pd, pa, act, base_ll, sel & good),
+            "selection": None,
             "exploratory": None,
             "scored_by": "structural Elo on the walk history; selection window only",
             "single": True,
@@ -893,12 +907,20 @@ def _elo_family(histories, ident, feat, dates, sel, val, base_ll):
                 "gamma": gamma,
                 "draw_slope": draw_slope,
             },
+            "_ll": ll,
             "_ph": ph,
             "_pd": pd,
             "_pa": pa,
+            "_good": good,
         }
         results.append(item)
-        print(f"{name} sel_n={item['selection']['n']} ll={item['selection'].get('log_loss')}", flush=True)
+    reference = next(item for item in results if item["name"] == "elo-gamma-1")
+    for item in results:
+        item["selection"] = _elo_pack(
+            item["_ll"], item["_ph"], item["_pd"], item["_pa"], feat["act"], reference["_ll"], sel & item["_good"] & reference["_good"]
+        )
+        item["selection"]["baseline"] = "elo-gamma-1"
+        print(f"{item['name']} sel_n={item['selection']['n']} ll={item['selection'].get('log_loss')} d={item['selection'].get('loss_delta')}", flush=True)
     results.sort(key=lambda item: item["selection"]["log_loss"])
     results[0]["chosen_on_selection"] = True
     return results
@@ -1055,6 +1077,7 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val, histories=None):
     qualified = np.zeros(n, dtype=bool)
     alpha_h = np.zeros(n)
     alpha_a = np.zeros(n)
+    alpha_shared = np.zeros(n)
     target_set = set(int(i) for i in np.flatnonzero((sel | val) & valid))
     # Same gate as predict(): 30 earlier rows with a half-time score that does
     # not exceed the full-time score. Alpha is the unweighted ratio, not a
@@ -1105,16 +1128,21 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val, histories=None):
             qualified[i] = True
             alpha_h[i] = min(0.60, max(0.30, sh / sfh))
             alpha_a[i] = min(0.60, max(0.30, sa / sfa))
+            alpha_shared[i] = min(0.60, max(0.30, (sh + sa) / (sfh + sfa)))
     use = np.flatnonzero(qualified)
     print(f"ht nine-cell matches: {len(use)}", flush=True)
+    legacy = nine_cell_grid(lh[use], la[use], alpha_shared[use], alpha_shared[use], rho=-0.05, state_dependent=True)
     dual = nine_cell_grid(lh[use], la[use], alpha_h[use], alpha_a[use], rho=-0.05, state_dependent=True)
     conv = nine_cell_grid(lh[use], la[use], alpha_h[use], alpha_a[use], rho=0.0, state_dependent=False)
     actual = np.where(own[use, 0] > own[use, 1], 0, np.where(own[use, 0] < own[use, 1], 2, 1)) * 3
     actual += np.where(own[use, 2] > own[use, 3], 0, np.where(own[use, 2] < own[use, 3], 2, 1))
+    legacy_p = legacy[np.arange(len(use)), actual]
     dual_p = dual[np.arange(len(use)), actual]
     conv_p = conv[np.arange(len(use)), actual]
+    legacy_nll_v = -np.log(np.clip(legacy_p, 1e-15, 1.0))
     dual_nll_v = -np.log(np.clip(dual_p, 1e-15, 1.0))
     conv_nll_v = -np.log(np.clip(conv_p, 1e-15, 1.0))
+    legacy_hit_v = legacy.argmax(axis=1) == actual
     dual_hit_v = dual.argmax(axis=1) == actual
     conv_hit_v = conv.argmax(axis=1) == actual
     ft_h = conv[:, 0] + conv[:, 3] + conv[:, 6]
@@ -1122,30 +1150,34 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val, histories=None):
     ft_a = conv[:, 2] + conv[:, 5] + conv[:, 8]
     poi_h, poi_d, poi_a = _poisson_1x2(lh[use], la[use])
     conv_err = (np.abs(ft_h - poi_h) + np.abs(ft_d - poi_d) + np.abs(ft_a - poi_a)) / 3.0
+    legacy_nll = np.full(n, np.nan)
     dual_nll = np.full(n, np.nan)
     conv_nll = np.full(n, np.nan)
+    legacy_hit = np.zeros(n, dtype=bool)
     dual_hit = np.zeros(n, dtype=bool)
     conv_hit = np.zeros(n, dtype=bool)
     err = np.full(n, np.nan)
+    legacy_nll[use] = legacy_nll_v
     dual_nll[use] = dual_nll_v
     conv_nll[use] = conv_nll_v
+    legacy_hit[use] = legacy_hit_v
     dual_hit[use] = dual_hit_v
     conv_hit[use] = conv_hit_v
     err[use] = conv_err
     delta = dual_nll_v - conv_nll_v
 
-    def window_delta(mask):
+    def paired_against_legacy(candidate, mask):
         take = np.zeros(n, dtype=bool)
         take[use] = mask
         count = int(take.sum())
         if count < 2:
             return {"n": count}
-        piece = dual_nll[take] - conv_nll[take]
+        piece = candidate[take] - legacy_nll[take]
         return {
             "n": count,
-            "mean_nll_delta_dual_minus_convolution": float(piece.mean()),
+            "baseline": "ht-single-alpha",
+            "mean_nll_delta": float(piece.mean()),
             "paired_se": float(piece.std(ddof=1) / np.sqrt(count)),
-            "mean_convolution_l1": float(err[take].mean()),
         }
 
     sel_use = sel[use]
@@ -1163,9 +1195,11 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val, histories=None):
     }
     cells = []
     for name, nll, hit, state in (
+        ("ht-single-alpha", legacy_nll, legacy_hit, True),
         ("ht-dual-alpha", dual_nll, dual_hit, True),
         ("ht-poisson-convolution", conv_nll, conv_hit, False),
     ):
+        versus = paired_against_legacy(nll, sel_use)
         item = {
             "name": name,
             "family": "htft",
@@ -1173,20 +1207,22 @@ def _ht_family(ident, feat, dates, lh, la, master, sel, val, histories=None):
             "exploratory": _nine_metrics(nll, hit, val & qualified),
             "single": True,
             "score_metrics": True,
-            "scored_by": "nine_cell_grid on the same valid half-time matches",
+            "scored_by": "nine_cell_grid; legacy row is one shared alpha and state-dependent Dixon-Coles",
             "coverage": coverage,
             "nine_cell": {
                 "state_dependent": state,
+                "baseline": "ht-single-alpha",
                 "keys": list(HTFT_KEYS),
-                "same_match_vs_convolution": window_delta(sel_use) if state else window_delta(sel_use),
-                "exploratory_same_match": window_delta(val_use),
+                "selection_vs_single_alpha": versus,
+                "exploratory_vs_single_alpha": paired_against_legacy(nll, val_use),
+                "selection_mean_convolution_l1": float(err[sel & qualified].mean()) if name != "ht-single-alpha" and (sel & qualified).sum() else None,
             },
         }
-        if not state:
-            item["nine_cell"]["selection_mean_convolution_l1"] = window_delta(sel_use)["mean_convolution_l1"] if sel_use.sum() >= 2 else None
-            item["nine_cell"]["exploratory_mean_convolution_l1"] = window_delta(val_use).get("mean_convolution_l1")
+        item["selection"]["loss_delta"] = versus.get("mean_nll_delta", 0.0)
+        item["selection"]["paired_se"] = versus.get("paired_se", 0.0)
+        item["selection"]["baseline"] = "ht-single-alpha"
         cells.append(item)
-        print(f"{name} sel_n={item['selection']['n']} nll={item['selection']['log_loss']}", flush=True)
+        print(f"{name} sel_n={item['selection']['n']} nll={item['selection']['log_loss']} d={versus.get('mean_nll_delta')}", flush=True)
     return cells
 
 
@@ -1226,11 +1262,11 @@ def render(result: dict) -> str:
         "",
         f"对手强度回归按月冻结，拟合只用该月之前的场。调整过的场 **{result['l2_coverage']['adjusted_matches']}**。",
         "",
-        "| 格子 | 选择段 n | 选择段对数损失 | 损失差 | 配对标准误 | Brier | RPS | 准确率 | 区间 | 探索段对数损失 |",
+        "| 格子 | 选择段 n | 选择段对数损失 | 相对 Dixon-Coles 0.4.4 | 配对标准误 | Brier | RPS | 准确率 | 区间 | 探索段对数损失 |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for cell in result["cells"]:
-        if cell.get("family") == "htft":
+        if cell.get("family") in {"htft", "elo", "poisson"}:
             continue
         sel = cell["selection"]
         exp = cell.get("exploratory") or {}
@@ -1255,44 +1291,53 @@ def render(result: dict) -> str:
             f"ρ 用同一训练队列复核 {parity.get('rho_matches')}/{parity.get('rho_checked')}。"
         )
         lines.append("")
-    lines.append("Elo 与泊松门槛无关，用同一批更早的联赛行。没有总进球区间。胜平负格子走 `score_lambda`。ρ 在全体训练行都可行的区间里做黄金分割，不裁大比分，探索段不重选。")
+    lines.append("Dixon-Coles 格子的损失差只和 `half-life-270` 比。Elo 和泊松各自有自己的基准，不把跨模型的差写成实验变差。ρ 在全体训练行都可行的区间里做黄金分割。探索段不重选。")
+    lines.append("")
+    lines.append("## 三套模型各自的选择段")
+    lines.append("")
+    lines.append("| 模型 | 格子 | n | 对数损失 | Brier | RPS | 命中 | 区间 |")
+    lines.append("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |")
+    for cell in result["cells"]:
+        if cell["name"] not in {"half-life-270", "poisson-rho0", "elo-gamma-1"}:
+            continue
+        sel = cell["selection"]
+        interval = "无" if cell["family"] == "elo" else f"{sel.get('interval_hits')}/{sel['n']}"
+        lines.append(
+            f"| {cell['family']} | {cell['name']} | {sel['n']} | {sel['log_loss']:.6f} | "
+            f"{sel.get('brier', float('nan')):.4f} | {sel.get('rps', float('nan')):.4f} | "
+            f"{sel.get('accuracy', sel.get('hit_rate'))} | {interval} |"
+        )
+    lines.append("")
+    lines.append("## Elo 相对旧设定")
+    lines.append("")
+    lines.append("旧设定是 K=20、主场分 60、γ=1、平局斜率 0.8，也就是 `elo-gamma-1`。下面的差是同一批场上相对这一档，不是相对 Dixon-Coles。")
+    lines.append("")
+    lines.append("| 格子 | n | 对数损失 | 相对旧 Elo | 配对标准误 | Brier | RPS | 命中 |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for cell in result["cells"]:
+        if cell.get("family") != "elo":
+            continue
+        sel = cell["selection"]
+        lines.append(
+            f"| {cell['name']} | {sel['n']} | {sel['log_loss']:.6f} | {sel.get('loss_delta', 0):.6f} | "
+            f"{sel.get('paired_se', 0):.6f} | {sel.get('brier', float('nan')):.4f} | "
+            f"{sel.get('rps', float('nan')):.4f} | {sel.get('accuracy')} |"
+        )
     lines.append("")
     lines.append("## 半全场九格")
     lines.append("")
-    lines.append("只统计半场比分存在、并且半场进球不超过全场的场。两个模型用同一批场。损失是九格负对数，不是全场边际。")
+    lines.append("同一批有效半场。基准是 0.4.4 的单 α、状态依赖 Dixon-Coles 九格。双 α 和泊松卷积的差都相对这一行。历史回放仍是探索性。损失是九格负对数，不是全场边际。")
     lines.append("")
-    lines.append("| 格子 | 选择段 n | 九格对数损失 | 九格命中 | 探索段 n | 探索段九格对数损失 | 探索段命中 |")
-    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
-    dual_note = ""
-    conv_note = ""
+    lines.append("| 格子 | 选择段 n | 九格对数损失 | 相对单 α | 配对标准误 | 九格命中 |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
     for cell in result["cells"]:
         if cell.get("family") != "htft":
             continue
         sel = cell["selection"]
-        exp = cell.get("exploratory") or {}
         lines.append(
-            f"| {cell['name']} | {sel.get('n', 0)} | {sel.get('log_loss')} | {sel.get('hit_rate')} | "
-            f"{exp.get('n', 0)} | {exp.get('log_loss')} | {exp.get('hit_rate')} |"
+            f"| {cell['name']} | {sel.get('n', 0)} | {sel.get('log_loss')} | {sel.get('loss_delta')} | "
+            f"{sel.get('paired_se')} | {sel.get('hit_rate')} |"
         )
-        nine = cell.get("nine_cell") or {}
-        if nine.get("state_dependent"):
-            delta = nine.get("same_match_vs_convolution") or {}
-            dual_note = (
-                f"同场差（双 α 状态模型减泊松卷积，选择段）：n={delta.get('n')}，"
-                f"平均差 {delta.get('mean_nll_delta_dual_minus_convolution')}，"
-                f"配对标准误 {delta.get('paired_se')}。"
-            )
-        else:
-            conv_note = (
-                f"卷积全场边际相对 0..12 泊松胜平负的平均绝对差，选择段 {nine.get('selection_mean_convolution_l1')}，"
-                f"探索段 {nine.get('exploratory_mean_convolution_l1')}。"
-            )
-    if dual_note:
-        lines.append("")
-        lines.append(dual_note)
-    if conv_note:
-        lines.append("")
-        lines.append(conv_note)
     cover = next((cell.get("coverage") for cell in result["cells"] if cell.get("family") == "htft"), None)
     if cover:
         lines.append("")
