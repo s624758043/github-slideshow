@@ -80,7 +80,7 @@ def _make_dossier(tmp_path, *, candidate=FUTURE, changes=None, absent=None):
         sid = f"S-1-5-21-{100+i}"
         key = role.upper()
         attestation[f"WIN-{key}"] = ("task_definition runtime_inventory execution_rights", dict(
-            deployment_state="DEPLOYED", task_name=task, task_path="\\" + task, sid=sid,
+            deployment_state="DEPLOYED_DISABLED", task_name=task, task_path="\\" + task, sid=sid,
             logon_type="S4U", run_level="LeastPrivilege", executable=r"C:\fixture\python.exe",
             arguments=[r"C:\fixture\v050_rc_phase2.py", "run-task", "--registration", r"C:\fixture\registration.json",
                        "--task", role], working_directory=r"C:\fixture", python_version="fixture-python",
@@ -88,7 +88,8 @@ def _make_dossier(tmp_path, *, candidate=FUTURE, changes=None, absent=None):
             execution_rights="VERIFIED_LEAST_PRIVILEGE", log_path=r"C:\fixture\log",
             last_run_result="NEVER_RUN", enabled=False))
         attestation[f"TASK-{key}"] = ("task_grant", dict(
-            role=role, sid=sid, task_path="\\" + task, approved_by="grant-role",
+            role=role, purpose=f"authorize the {role} leaf", scope="named source and task only",
+            sid=sid, task_path="\\" + task, approved_by="grant-role",
             effective_at=EFFECTIVE, valid_until=EXPIRY))
     records = []
     for requirement, (attachments, values) in attestation.items():
@@ -168,7 +169,10 @@ def test_template_cannot_stand_in_for_deployed_task_or_task_grant(tmp_path):
     pack, root, trusted = _make_dossier(tmp_path, changes=not_deployed)
     out = check.review(pack, evidence_root=root, trusted_sha=trusted, candidate=FUTURE, now=NOW)
     assert _item(out, "WIN-PREDICT")["issues"] == ["not_deployed"]
-    assert _item(out, "TASK-PREDICT")["issues"] == ["task_grant_does_not_match_deployed_identity"]
+    assert _item(out, "WIN-PREDICT")["formal_acceptance"] is False
+    assert _item(out, "TASK-PREDICT")["issues"] == []
+    assert _item(out, "TASK-PREDICT")["accepted"] is True
+    assert out["status"] == "BLOCKED"
 
 
 def test_frozen_candidate_stays_blocked_and_no_relabeling(tmp_path):
@@ -294,3 +298,71 @@ def test_preflight_register_command_is_read_only(tmp_path, monkeypatch, capsys):
 def test_observed_candidate_commit_matches_its_register_pin():
     observed = check.observe_commit(CANDIDATE, PRODUCTION)
     assert observed == _observation()
+
+
+def test_not_deployed_records_absence_without_inventing_runtime_identity(tmp_path):
+    def bare(requirement, entry):
+        if requirement == "WIN-SYNC":
+            entry["checks"] = {"deployment_state": "NOT_DEPLOYED"}
+            entry["attachments"] = {}
+    pack, root, trusted = _make_dossier(tmp_path, changes=bare)
+    out = check.review(pack, evidence_root=root, trusted_sha=trusted, candidate=FUTURE, now=NOW)
+    row = _item(out, "WIN-SYNC")
+    assert row["issues"] == ["not_deployed"]
+    assert row["required_fields"] == ["deployment_state"]
+    assert row["accepted"] is False and row["formal_acceptance"] is False
+    assert "sid" not in row["issues"]
+    assert _item(out, "TASK-SYNC")["accepted"] is True
+    assert out["status"] == "BLOCKED"
+
+
+def test_disabled_deployment_requires_real_identity_and_does_not_approve_the_grant(tmp_path):
+    def drop_sid(requirement, entry):
+        if requirement == "WIN-FIXTURES":
+            del entry["checks"]["sid"]
+    pack, root, trusted = _make_dossier(tmp_path, changes=drop_sid)
+    out = check.review(pack, evidence_root=root, trusted_sha=trusted, candidate=FUTURE, now=NOW)
+    assert "required:sid" in _item(out, "WIN-FIXTURES")["issues"]
+    assert _item(out, "WIN-FIXTURES")["formal_acceptance"] is False
+    assert _item(out, "TASK-FIXTURES")["accepted"] is True
+    assert out["status"] == "BLOCKED"
+
+    def enabled(requirement, entry):
+        if requirement == "WIN-QUALITY":
+            entry["checks"]["enabled"] = True
+    pack, root, trusted = _make_dossier(tmp_path, changes=enabled)
+    out = check.review(pack, evidence_root=root, trusted_sha=trusted, candidate=FUTURE, now=NOW)
+    assert _item(out, "WIN-QUALITY")["issues"] == ["field_or_evidence_check_failed"]
+    assert _item(out, "TASK-QUALITY")["accepted"] is True
+
+
+def test_enabled_task_needs_independent_grant_storage_and_approval(tmp_path):
+    def enable(requirement, entry):
+        if requirement == "WIN-RESULTS":
+            entry["checks"]["deployment_state"] = "DEPLOYED_ENABLED"
+            entry["checks"]["enabled"] = True
+            entry["checks"]["last_run_result"] = 0
+    pack, root, trusted = _make_dossier(tmp_path, changes=enable)
+    out = check.review(pack, evidence_root=root, trusted_sha=trusted, candidate=FUTURE, now=NOW)
+    assert _item(out, "WIN-RESULTS")["accepted"] is True
+    assert _item(out, "WIN-RESULTS")["formal_acceptance"] is True
+    assert out["status"] == "READY"
+
+    pack, root, trusted = _make_dossier(tmp_path, changes=enable, absent="APPROVAL-01")
+    out = check.review(pack, evidence_root=root, trusted_sha=trusted, candidate=FUTURE, now=NOW)
+    assert _item(out, "WIN-RESULTS")["issues"] == ["enabled_task_missing_independent_grant_storage_or_approval"]
+    assert _item(out, "WIN-RESULTS")["formal_acceptance"] is False
+    assert _item(out, "TASK-RESULTS")["accepted"] is True
+    assert _item(out, "WIN-FIXTURES")["accepted"] is True
+    assert out["status"] == "BLOCKED"
+
+    pack, root, trusted = _make_dossier(tmp_path, changes=enable, absent="STORAGE-01")
+    out = check.review(pack, evidence_root=root, trusted_sha=trusted, candidate=FUTURE, now=NOW)
+    assert "enabled_task_missing_independent_grant_storage_or_approval" in _item(out, "WIN-RESULTS")["issues"]
+    assert out["status"] == "BLOCKED"
+
+    pack, root, trusted = _make_dossier(tmp_path, changes=enable, absent="TASK-RESULTS")
+    out = check.review(pack, evidence_root=root, trusted_sha=trusted, candidate=FUTURE, now=NOW)
+    assert "enabled_task_missing_independent_grant_storage_or_approval" in _item(out, "WIN-RESULTS")["issues"]
+    assert _item(out, "TASK-RESULTS")["status"] == "MISSING"
+    assert out["status"] == "BLOCKED"

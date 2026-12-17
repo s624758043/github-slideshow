@@ -184,10 +184,15 @@ def _check(requirement, c, evidence, candidate, now):
         ))
     if requirement.startswith("WIN-"):
         role = requirement[4:].lower()
-        if c.get("deployment_state") == "NOT_DEPLOYED":
+        state = c.get("deployment_state")
+        if state == "NOT_DEPLOYED":
+            # An absent task has no runtime identity. Recording that fact is not acceptance.
             return ["not_deployed"]
+        enabled = {"DEPLOYED_DISABLED": False, "DEPLOYED_ENABLED": True}.get(state)
+        if enabled is None:
+            return ["deployment_state_unrecognized"]
         return fields(WINDOWS_FIELDS, ("task_definition", "runtime_inventory", "execution_rights"), lambda: (
-            c["deployment_state"] == "DEPLOYED" and c["enabled"] is False
+            c["enabled"] is enabled
             and _task_path(c["task_path"]) and PureWindowsPath(c["task_path"]).name == c["task_name"]
             and _hex(c["sid"], SID) and c["logon_type"] in {"InteractiveToken", "S4U", "Password"}
             and c["run_level"] == "LeastPrivilege"
@@ -197,8 +202,9 @@ def _check(requirement, c, evidence, candidate, now):
             and isinstance(c["dependencies"], dict)
             and all(_text(k) and _text(v) for k, v in c["dependencies"].items())
             and c["execution_rights"] == "VERIFIED_LEAST_PRIVILEGE"
-            and ((type(c["last_run_result"]) is int and c["last_run_result"] in (0, 0x41303))
-                 or c["last_run_result"] == "NEVER_RUN")
+            and ((type(c["last_run_result"]) is int and c["last_run_result"] == 0) if enabled else
+                 ((type(c["last_run_result"]) is int and c["last_run_result"] in (0, 0x41303))
+                  or c["last_run_result"] == "NEVER_RUN"))
             and isinstance(c["arguments"], list) and len(c["arguments"]) == 6
             and _windows_path(c["arguments"][0])
             and PureWindowsPath(c["arguments"][0]).name == "v050_rc_phase2.py"
@@ -207,9 +213,10 @@ def _check(requirement, c, evidence, candidate, now):
         ))
     if requirement.startswith("TASK-"):
         role = requirement[5:].lower()
-        return fields(("role", "sid", "task_path", "approved_by", "effective_at", "valid_until"),
+        return fields(("role", "purpose", "scope", "sid", "task_path", "approved_by", "effective_at", "valid_until"),
                       ("task_grant",), lambda: (
-            c["role"] == role and _hex(c["sid"], SID) and _task_path(c["task_path"])
+            c["role"] == role and _text(c["purpose"]) and _text(c["scope"])
+            and _hex(c["sid"], SID) and _task_path(c["task_path"])
             and _text(c["approved_by"]) and _instant(c["effective_at"]) <= now < _instant(c["valid_until"])
         ))
     if requirement == "STORAGE-01":
@@ -447,8 +454,13 @@ def review(pack=None, *, register_path=None, evidence_root=None, trusted_sha=Non
         effective = "REJECTED" if state == "VERIFIED" and issues else state
         items[requirement] = {"requirement_id": requirement, "owner": owner, "status": effective,
                               "accepted": not issues, "issues": issues}
-        if requirement == "SOURCE-01" or requirement.startswith("WIN-"):
-            items[requirement]["required_fields"] = list(SOURCE_FIELDS if requirement == "SOURCE-01" else WINDOWS_FIELDS)
+        if requirement == "SOURCE-01":
+            items[requirement]["required_fields"] = list(SOURCE_FIELDS)
+        elif requirement.startswith("WIN-"):
+            items[requirement]["required_fields"] = ["deployment_state"] if "not_deployed" in issues else list(WINDOWS_FIELDS)
+        elif requirement.startswith("TASK-"):
+            items[requirement]["required_fields"] = [
+                "role", "purpose", "scope", "sid", "task_path", "approved_by", "effective_at", "valid_until"]
 
     def cross(requirement, valid, issue):
         if not valid:
@@ -458,10 +470,14 @@ def review(pack=None, *, register_path=None, evidence_root=None, trusted_sha=Non
 
     for role in ROLES:
         win, task = (f"{part}-{role.upper()}" for part in ("WIN", "TASK"))
-        if task in checked:
-            cross(task, win in checked and all(checked[task][1][k] == checked[win][1][k]
-                                                for k in ("sid", "task_path")),
+        win_checks = checked[win][1] if win in checked else None
+        if task in checked and win_checks and win_checks.get("deployment_state") != "NOT_DEPLOYED":
+            cross(task, all(checked[task][1][k] == win_checks[k] for k in ("sid", "task_path")),
                   "task_grant_does_not_match_deployed_identity")
+        if win_checks and win_checks.get("deployment_state") == "DEPLOYED_ENABLED":
+            cross(win, task in checked and "STORAGE-01" in checked and "APPROVAL-01" in checked
+                  and all(checked[task][1][k] == win_checks[k] for k in ("sid", "task_path")),
+                  "enabled_task_missing_independent_grant_storage_or_approval")
     if "WIN-PREDICT" in checked:
         sid = checked["WIN-PREDICT"][1]["sid"]
         cross("WIN-PREDICT", not any(sid.upper() == checked[key][1]["sid"].upper()
@@ -482,6 +498,9 @@ def review(pack=None, *, register_path=None, evidence_root=None, trusted_sha=Non
               and all(transfer[k] == source[1][k] for k in ("country", "league_id", "source_name"))
               and _instant(transfer["capture_at"]) >= _instant(source[1]["effective_at"]),
               "transfer_not_bound_to_qualified_source")
+    for item in items.values():
+        if item["requirement_id"].startswith("WIN-"):
+            item["formal_acceptance"] = item["accepted"] and "not_deployed" not in item["issues"]
     launch = [item for item in items.values() if item["requirement_id"] != CODE_ISOLATION]
     blocked = bool(structural or code_blocks or any(not item["accepted"] for item in launch))
     return {"status": "BLOCKED" if blocked else "READY", "read_only": True, "issues": structural,
