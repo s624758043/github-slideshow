@@ -136,7 +136,13 @@ def state(root, *, initialize=False, readonly=False):
 def windows_sid():
     if sys.platform != "win32":
         raise ValueError("FORMAL_SCHEDULER_REQUIRES_WINDOWS")
-    program = Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe"
+    # Do not let a caller-controlled SystemRoot or PATH replace the identity tool.
+    import ctypes
+
+    system = ctypes.create_unicode_buffer(32768)
+    if not 0 < ctypes.windll.kernel32.GetSystemDirectoryW(system, len(system)) < len(system):
+        raise ValueError("WINDOWS_SYSTEM_DIRECTORY_UNVERIFIED")
+    program = Path(system.value) / "whoami.exe"
     text = subprocess.run([str(program), "/user", "/fo", "csv", "/nh"],
                           check=True, capture_output=True, text=True, timeout=15).stdout
     sid = next(csv.reader(text.splitlines()))[1]

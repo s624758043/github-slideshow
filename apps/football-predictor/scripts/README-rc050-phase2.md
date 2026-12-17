@@ -117,7 +117,8 @@ If private computation itself is disallowed by deployment policy, the
 protocol supports `htft: "disabled"` in a newly approved, separate
 registration; it cannot be changed in an existing ledger.
 
-Read-only local check (no operator registration, task launch or network):
+Isolated local checks (temporary smoke files only; no operator registration,
+task launch or network):
 
 ```sh
 PYTHONPATH=backend python3 scripts/v050_rc_phase2_smoke.py

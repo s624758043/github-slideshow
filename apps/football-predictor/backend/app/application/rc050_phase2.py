@@ -262,6 +262,7 @@ def results(root, lock, now, qualified):
     counts = defaultdict(int)
     # Process normalized files in the immutable observation order committed by sync.
     ordered = sorted(_batches(root, "settlements", "results"), key=lambda item: (item[1]["synced_at"], item[0]))
+    pred = None
     for name, batch in ordered:
         with state(root) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -269,7 +270,8 @@ def results(root, lock, now, qualified):
             if db.execute("SELECT 1 FROM batches WHERE receipt=?", (key,)).fetchone():
                 counts["already_committed"] += 1
                 continue
-            pred = _forecasts(root, lock)
+            if pred is None:
+                pred = _forecasts(root, lock)
             admitted = []
             rejected = list(batch["rejected"])
             at = now()
@@ -322,11 +324,13 @@ def evaluate(root, lock, qualified):
     overview = {}
     with state(root) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        preds = _forecasts(root, lock)
-        actuals, conflicts = _latest_actuals(db)
+        preds = None
         for line, gate in lock["policy"]["lines"].items():
             seal = _read_record(db, "line_seals", line)
             if not seal:
+                if preds is None:
+                    preds = _forecasts(root, lock)
+                    actuals, conflicts = _latest_actuals(db)
                 _, counts, excluded = metrics.members(line, preds, actuals, qualified)
                 inactive = line == "htft" and lock["policy"]["htft"] == "disabled"
                 overview[line] = {"status": "DISABLED_BY_PROTOCOL" if inactive else "COLLECTING",

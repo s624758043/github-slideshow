@@ -98,6 +98,22 @@ def test_staging_hashes_bind_capture_and_ingest_is_write_once(tmp_path):
         phase2.predict(run, lock, lambda: issue)
 
 
+def test_synthetic_capture_is_not_formal_and_missing_completion_does_not_settle(tmp_path):
+    run, landing, trust, qualified, lock = setup(tmp_path)
+    issue = LOCK_AT + timedelta(days=1)
+    target = fixture("L1", "target", issue + timedelta(hours=2))
+    after = issue + timedelta(hours=7)
+    unfinished = {**result(target, (2, 1), (1, 0)), "completed_at": ""}
+    stage(landing, trust, "blocked-target", after, results=[unfinished])
+    with pytest.raises(ValueError, match="FORMAL_SOURCE_OR_CAPTURE_METHOD_UNQUALIFIED"):
+        phase2.sync(run, landing, trust, qualified=qualified, lock={**lock, "mode": "formal"}, now=after)
+    phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=after)
+    assert phase2.results(run, lock, lambda: after, qualified)["counts"]["accepted"] == 0
+    persisted = storage.load_json(run / "settlements/batches/blocked-target.json")
+    assert persisted["actuals"] == []
+    assert persisted["rejected"][0]["reason"] == "MISSING_OR_AMBIGUOUS_COMPLETED_AT"
+
+
 def test_forecast_does_not_read_settlement_state_or_invent_postkick_ht(tmp_path, monkeypatch):
     run, landing, trust, qualified, lock = setup(tmp_path)
     issue = LOCK_AT + timedelta(days=1)
