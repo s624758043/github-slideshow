@@ -185,7 +185,9 @@ def profile_name(params: ExperimentParams) -> str:
 
 
 def league_key(country: str, league: str) -> tuple[str, str]:
-    return (country.strip(), league.strip())
+    from app.domain.identity import competition_key
+
+    return competition_key(country, league)
 
 
 def calendar_gap(earlier: str, later: str) -> Optional[int]:
@@ -967,13 +969,25 @@ def fit_rho(lambda_home, lambda_away, home_goals, away_goals, *, prior: float = 
             return 1e9
         return float((-log_p).mean())
 
+    prior_used = float(prior)
+    if not (lo < prior_used < hi):
+        prior_used = min(hi - 1e-6, max(lo + 1e-6, prior_used))
     gr = (math.sqrt(5.0) - 1.0) / 2.0
     a, b = lo, hi
     c = b - gr * (b - a)
     d = a + gr * (b - a)
     fc, fd = mean_nll(c), mean_nll(d)
     for _ in range(48):
-        if fc <= fd:
+        if abs(fc - fd) <= 1e-12:
+            if abs(c - prior_used) <= abs(d - prior_used):
+                b, d, fd = d, c, fc
+                c = b - gr * (b - a)
+                fc = mean_nll(c)
+            else:
+                a, c, fc = c, d, fd
+                d = a + gr * (b - a)
+                fd = mean_nll(d)
+        elif fc < fd:
             b, d, fd = d, c, fc
             c = b - gr * (b - a)
             fc = mean_nll(c)
@@ -981,16 +995,36 @@ def fit_rho(lambda_home, lambda_away, home_goals, away_goals, *, prior: float = 
             a, c, fc = c, d, fd
             d = a + gr * (b - a)
             fd = mean_nll(d)
-    raw = c if fc <= fd else d
-    posted = shrink_rho(float(raw), int(len(lh)), kappa=kappa, prior=prior)
-    posted = min(hi, max(lo, posted))
+    raw = c if fc < fd else d
+    nll_raw = mean_nll(raw)
+    nll_prior = mean_nll(prior_used)
+    flat = nll_prior - nll_raw <= 1e-9
+    if flat:
+        raw = prior_used
+    posted = shrink_rho(float(raw), int(len(lh)), kappa=kappa, prior=prior_used)
     return float(posted), {
-        "status": "fit",
+        "status": "flat_prior" if flat else "fit",
         "n": int(len(lh)),
         "raw": float(raw),
         "lo": lo,
-        "mean_nll": mean_nll(raw),
+        "mean_nll": nll_prior if flat else nll_raw,
     }
+
+
+def project_rho(rho: float, lambda_home: float, lambda_away: float) -> float:
+    """Move an infeasible rho onto 0, or into this match's open feasible interval.
+
+    Fixed −0.05 can be illegal for a large λ. Zero keeps every tau at 1.
+    """
+    lh = max(float(lambda_home), 1e-6)
+    la = max(float(lambda_away), 1e-6)
+    lo = max(-1.0 / lh, -1.0 / la)
+    hi = min(1.0, 1.0 / (lh * la))
+    if lo < rho < hi and (1.0 - lh * la * rho) > 0.0 and (1.0 - rho) > 0.0:
+        return float(rho)
+    if lo < 0.0 < hi:
+        return 0.0
+    return float(lo + 0.5 * (hi - lo))
 
 
 def l2_lambda(att_h, att_a, def_h, def_a, mu_h, mu_a, beta_h, beta_a, epsilon: float = 0.093):

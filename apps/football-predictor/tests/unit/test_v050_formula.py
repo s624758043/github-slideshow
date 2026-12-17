@@ -902,6 +902,23 @@ def test_new_markets_leave_tail_as_mass_and_keep_the_proxy() -> None:
     assert abs(proxy["H"] - wide["handicap"]["H"]) > 0.01
 
 
+def test_flat_score_likelihood_shrinks_to_the_prior() -> None:
+    import math
+
+    from app.domain.poisson import dixon_coles_log_prob
+    from app.domain.v050_experiment import fit_rho, project_rho
+
+    posted, info = fit_rho([1.2] * 40, [1.0] * 40, [13] * 40, [2] * 40)
+    assert info["status"] == "flat_prior"
+    assert abs(posted - (-0.05)) < 1e-12
+    for rho in (-0.1, -0.05):
+        applied = project_rho(rho, 25.0, 1.0)
+        assert applied == 0.0
+        assert math.isfinite(dixon_coles_log_prob(25.0, 1.0, 2, 1, applied))
+        matrix = build_dixon_coles_matrix(25.0, 1.0, rho=applied, max_goals=8, compute_max=12)
+        assert matrix.grid.min() >= 0.0
+
+
 def test_score_logp_does_not_clip_a_high_score() -> None:
     from app.domain.poisson import dixon_coles_log_prob
     from app.domain.v050_experiment import fit_rho

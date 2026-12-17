@@ -68,6 +68,7 @@ class MatchSpec:
     country: str = ""
     kickoff_at: Optional[str] = None
     handicap_line: float = 0.0
+    as_of: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,9 @@ class Experiment:
     split_venue: bool = False
     split_alpha: bool = False
     elo_gamma: float = 1.0
+    elo_k: float = 20.0
+    elo_home: float = 60.0
+    elo_draw_slope: float = 0.8
 
 
 @dataclass(frozen=True)
@@ -280,8 +284,54 @@ def _clock_verdict(stamp: Optional[str], cutoff: Optional[str], row_kickoff: Opt
     return "rejected"
 
 
+def _aware(stamp: Optional[str]) -> Optional[datetime]:
+    if not stamp:
+        return None
+    parsed = _parse_stamp(stamp)
+    if parsed is None or parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _prediction_cutoff(match: MatchSpec) -> Optional[datetime]:
+    """Kickoff, or an earlier as-of. An as-of after kickoff is rejected."""
+    kick = _aware(match.kickoff_at)
+    if match.as_of:
+        as_of = _aware(match.as_of)
+        if as_of is None:
+            raise ValueError("as_of must be timezone-aware")
+        if kick is not None and as_of > kick:
+            raise ValueError("as_of cutoff is after kickoff")
+        return as_of
+    return kick
+
+
+def _completion_ok(row: HistoricalMatch, cutoff: Optional[datetime]) -> Optional[str]:
+    """Trustworthy completion, or None. Publication time is not a completion."""
+    done = _aware(row.completed_at)
+    if row.completed_at and done is None:
+        return None
+    if done is None:
+        return None
+    if cutoff is None or done >= cutoff:
+        return None
+    if row.kickoff_at:
+        row_kick = _aware(row.kickoff_at)
+        if row_kick is None or done < row_kick:
+            return None
+    if _is_kickoff_proxy(done, row.kickoff_at):
+        return None
+    if row.result_available_at:
+        seen = _aware(row.result_available_at)
+        if seen is None or seen < done or seen >= cutoff:
+            return None
+        return "completed_and_visible"
+    return "completed_publication_delay_unverified"
+
+
 def _select(match: MatchSpec, rows: Sequence[HistoricalMatch], strict: bool) -> list[_Used]:
     chosen: list[_Used] = []
+    cutoff = _prediction_cutoff(match) if strict else None
     for row in rows:
         if row.league_id != match.league_id or row.match_id == match.match_id:
             continue
@@ -289,20 +339,21 @@ def _select(match: MatchSpec, rows: Sequence[HistoricalMatch], strict: bool) -> 
             if _gap_days(row.match_date, match.match_date) is not None:
                 chosen.append(_Used(row, None, "earlier_match_date"))
             continue
-        stamps = [row.completed_at, row.result_available_at]
-        present = [stamp for stamp in stamps if stamp]
-        if not present:
+        verdict = _completion_ok(row, cutoff)
+        if verdict is not None:
+            if row.match_date and match.match_date and row.match_date > match.match_date:
+                continue
+            if row.match_date == match.match_date:
+                chosen.append(_Used(row, 1.0, "same_day_completed_before_kickoff"))
+            elif _gap_days(row.match_date, match.match_date) is not None:
+                chosen.append(_Used(row, None, verdict))
+            elif not row.match_date:
+                chosen.append(_Used(row, 1.0, verdict))
             continue
-        if any(_clock_verdict(stamp, match.kickoff_at, row.kickoff_at) != "proven" for stamp in present):
+        if row.completed_at:
             continue
-        if row.match_date and match.match_date and row.match_date > match.match_date:
-            continue
-        if row.match_date == match.match_date:
-            chosen.append(_Used(row, 1.0, "same_day_completed_before_kickoff"))
-        elif _gap_days(row.match_date, match.match_date) is not None:
-            chosen.append(_Used(row, None, "visible_before_kickoff"))
-        elif not row.match_date:
-            chosen.append(_Used(row, 1.0, "visible_before_kickoff_no_date"))
+        if _gap_days(row.match_date, match.match_date) is not None:
+            chosen.append(_Used(row, None, "date_fallback_no_completion"))
     chosen.sort(key=lambda item: (item.row.match_date or "", item.row.match_id))
     return chosen
 
@@ -386,7 +437,14 @@ def _team_count(used: Sequence[_Used], team: str, venue: Optional[str]) -> int:
     return total
 
 
-def _independent_elo(used: Sequence[_Used], match: MatchSpec, gamma: float = 1.0):
+def _independent_elo(
+    used: Sequence[_Used],
+    match: MatchSpec,
+    gamma: float = 1.0,
+    k_factor: float = 20.0,
+    home_points: float = 60.0,
+    draw_slope: float = 0.8,
+):
     """Replay the filtered rows. Same-day rows already admitted are finished before the fixture."""
     rating: dict[str, float] = {}
     seen: set[str] = set()
@@ -415,7 +473,7 @@ def _independent_elo(used: Sequence[_Used], match: MatchSpec, gamma: float = 1.0
         for row in group:
             rating.setdefault(row.home_team, 1500.0)
             rating.setdefault(row.away_team, 1500.0)
-            expected = 1.0 / (1.0 + 10 ** (-((rating[row.home_team] + 60.0) - rating[row.away_team]) / 400.0))
+            expected = 1.0 / (1.0 + 10 ** (-((rating[row.home_team] + home_points) - rating[row.away_team]) / 400.0))
             if row.ft_home > row.ft_away:
                 score = 1.0
             elif row.ft_home == row.ft_away:
@@ -423,8 +481,8 @@ def _independent_elo(used: Sequence[_Used], match: MatchSpec, gamma: float = 1.0
                 draws += 1
             else:
                 score = 0.0
-            rating[row.home_team] = rating[row.home_team] + 20.0 * (score - expected)
-            rating[row.away_team] = rating[row.away_team] + 20.0 * ((1.0 - score) - (1.0 - expected))
+            rating[row.home_team] = rating[row.home_team] + k_factor * (score - expected)
+            rating[row.away_team] = rating[row.away_team] + k_factor * ((1.0 - score) - (1.0 - expected))
             seen.add(row.home_team)
             seen.add(row.away_team)
             played += 1
@@ -436,9 +494,9 @@ def _independent_elo(used: Sequence[_Used], match: MatchSpec, gamma: float = 1.0
     probs = structural_elo_probs(
         rating[match.home_team],
         rating[match.away_team],
-        home_points=60.0,
+        home_points=home_points,
         draw_base=base,
-        draw_slope=0.8,
+        draw_slope=draw_slope,
     )
     return rating[match.home_team], rating[match.away_team], probs
 
@@ -506,8 +564,10 @@ def predict(
     }
     compatibility = [
         "Default replay is match_date only: a row enters when its match_date is an earlier calendar day. kickoff_at is not a completion time.",
-        "Without result_available_at, a row has no known visibility time. The default path is date exploration only and is not a claim that the score was knowable before kickoff.",
-        "Strict mode never falls back to the date when a clock is present. A late, equal, invalid, naive, or kickoff-proxy stamp is rejected.",
+        "Without result_available_at, a completed row can still enter. That does not verify publication delay.",
+        "Strict same-day admission needs a trustworthy completed_at. A publication time alone is not completion, and a missing completion falls back to an earlier date only.",
+        "If the history row has a kickoff, completed_at is not earlier than that kickoff. result_available_at is not earlier than completed_at and is a second cutoff.",
+        "An as_of cutoff is not later than the fixture kickoff.",
         "Strict mode accepts a same-day row only when completed_at and the fixture kickoff are both timezone-aware and completed_at is earlier. Kickoff, kickoff+90 and kickoff+120 are not completion.",
         "Naive timestamps and mixed zones are excluded. The source match_date is not a verified venue day or UTC day.",
         "Service League rows have no country, so two countries that share league_id are one pool.",
@@ -540,7 +600,10 @@ def predict(
     n_away = _team_count(used, match.away_team, "away" if split_venue else None)
     # Elo uses this same earlier-league list whether or not the Poisson gate passes.
     gamma = experiment.elo_gamma if experiment else 1.0
-    elo_h, elo_a, elo_p = _independent_elo(used, match, gamma)
+    elo_k = experiment.elo_k if experiment else 20.0
+    elo_home = experiment.elo_home if experiment else 60.0
+    elo_slope = experiment.elo_draw_slope if experiment else 0.8
+    elo_h, elo_a, elo_p = _independent_elo(used, match, gamma, elo_k, elo_home, elo_slope)
     base.elo_home_rating = elo_h
     base.elo_away_rating = elo_a
     base.elo_1x2 = elo_p

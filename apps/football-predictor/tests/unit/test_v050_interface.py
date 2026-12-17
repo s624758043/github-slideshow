@@ -407,6 +407,113 @@ def test_result_available_at_must_be_before_kickoff() -> None:
     assert "same-day" in {item["match_id"] for item in shown.history_used}
 
 
+def test_completion_before_its_own_kickoff_is_rejected() -> None:
+    module = _loader()
+    match, rows = module.build_case()
+    forged = []
+    for row in rows:
+        if row.match_id != "h00":
+            forged.append(row)
+            continue
+        forged.append(
+            HistoricalMatch(
+                match_id=row.match_id,
+                match_date=row.match_date,
+                league_id=row.league_id,
+                league=row.league,
+                season=row.season,
+                home_team=row.home_team,
+                away_team=row.away_team,
+                ft_home=row.ft_home,
+                ft_away=row.ft_away,
+                kickoff_at="2024-08-01T22:00:00+00:00",
+                completed_at="2024-08-01T20:51:00+00:00",
+                result_available_at="2024-08-01T21:40:00+00:00",
+            )
+        )
+    out = predict(match, forged, Experiment(experiment_id="before-kick", strict_completed=True))
+    assert "h00" not in {item["match_id"] for item in out.history_used}
+
+
+def test_publication_time_alone_does_not_open_the_same_day() -> None:
+    module = _loader()
+    match, rows = module.build_case()
+    only_published = []
+    for row in rows:
+        if row.match_id != "same-day":
+            only_published.append(row)
+            continue
+        only_published.append(
+            HistoricalMatch(
+                match_id=row.match_id,
+                match_date=row.match_date,
+                league_id=row.league_id,
+                league=row.league,
+                season=row.season,
+                home_team=row.home_team,
+                away_team=row.away_team,
+                ft_home=row.ft_home,
+                ft_away=row.ft_away,
+                result_available_at="2024-09-20T16:00:00+00:00",
+            )
+        )
+    out = predict(match, only_published, Experiment(experiment_id="publish-only", strict_completed=True))
+    assert "same-day" not in {item["match_id"] for item in out.history_used}
+    assert any(item["weight_reason"] == "date_fallback_no_completion" for item in out.history_used)
+
+
+def test_missing_availability_keeps_a_valid_completion() -> None:
+    module = _loader()
+    match, rows = module.build_case()
+    out = predict(match, rows, Experiment(experiment_id="no-available", strict_completed=True))
+    assert "same-day" in {item["match_id"] for item in out.history_used}
+    assert "publication" in out.compatibility[0] or any("publication" in line for line in out.compatibility)
+
+
+def test_as_of_cutoff_cannot_be_after_kickoff() -> None:
+    module = _loader()
+    match, rows = module.build_case()
+    late = MatchSpec(
+        match_id=match.match_id,
+        match_date=match.match_date,
+        league_id=match.league_id,
+        league=match.league,
+        season=match.season,
+        home_team=match.home_team,
+        away_team=match.away_team,
+        kickoff_at=match.kickoff_at,
+        as_of="2024-09-20T19:00:00+00:00",
+    )
+    with pytest.raises(ValueError):
+        predict(late, rows, Experiment(experiment_id="late-asof", strict_completed=True))
+    early = MatchSpec(
+        match_id=match.match_id,
+        match_date=match.match_date,
+        league_id=match.league_id,
+        league=match.league,
+        season=match.season,
+        home_team=match.home_team,
+        away_team=match.away_team,
+        kickoff_at=match.kickoff_at,
+        as_of="2024-09-20T15:00:00+00:00",
+    )
+    out = predict(early, rows, Experiment(experiment_id="early-asof", strict_completed=True))
+    assert "same-day" not in {item["match_id"] for item in out.history_used}
+
+
+def test_identity_does_not_merge_countries_or_invent_unknowns() -> None:
+    from app.domain.identity import competition_key, league_id, season_id, team_id
+
+    assert league_id("England", "Premier League") != league_id("", "Premier League")
+    assert league_id("Egypt", "Premier League") != league_id("England", "Premier League")
+    assert competition_key(" England ", "Premier League") == ("England", "Premier League")
+    with pytest.raises(ValueError):
+        team_id("  ")
+    with pytest.raises(ValueError):
+        season_id("Premier League", "")
+    assert team_id(" Arsenal ") == "Arsenal"
+
+
 def test_elo_ignores_the_poisson_gate_and_venue_switch() -> None:
     module = _loader()
     match, rows = module.build_case()

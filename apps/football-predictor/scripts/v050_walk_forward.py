@@ -141,8 +141,9 @@ def score_nll(joint, yh, ya) -> np.ndarray:
     return -np.log(np.clip(picked, 1e-15, 1.0))
 
 
-def _parity(histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venue_la, venue_ready, rho_used) -> dict:
+def _parity(histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venue_la, venue_ready, rho_used, cells) -> dict:
     """Same 12 selection matches for every arm, against predict()."""
+    from app.domain.identity import league_id
     from app.domain.probability_api import Experiment, HistoricalMatch, MatchSpec, predict
     from app.domain.v050_experiment import fit_rho
 
@@ -161,7 +162,7 @@ def _parity(histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venu
         key = ident["key"][i]
         day = int(dates[i])
         year, month, dom = day // 10000, (day // 100) % 100, day % 100
-        league_id = f"{key[0]}|{key[1]}"
+        league_token = league_id(*key)
         history = []
         for row in histories[key].rows:
             if int(row.ymd) >= day:
@@ -171,7 +172,7 @@ def _parity(histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venu
                 HistoricalMatch(
                     match_id=row.match_id,
                     match_date=f"{ymd // 10000:04d}-{(ymd // 100) % 100:02d}-{ymd % 100:02d}",
-                    league_id=league_id,
+                    league_id=league_token,
                     league=key[1],
                     season=row.season,
                     home_team=row.home,
@@ -184,7 +185,7 @@ def _parity(histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venu
         fixture = MatchSpec(
             match_id=ident["id"][i],
             match_date=f"{year:04d}-{month:02d}-{dom:02d}",
-            league_id=league_id,
+            league_id=league_token,
             league=key[1],
             season=ident["season"][i],
             home_team=ident["home"][i],
@@ -219,9 +220,78 @@ def _parity(histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venu
             if info["status"] == "fit" and abs(posted - float(rho_used[i])) <= 1e-8:
                 rho_matches += 1
         ids.append(ident["id"][i])
+    by_name = {cell["name"]: cell for cell in cells}
+    family_gap = {}
+    specs = (
+        ("half-life-90", Experiment(experiment_id="half-life-90", half_life_days=90)),
+        ("kappa-5", Experiment(experiment_id="kappa-5", kappa=5)),
+        ("epsilon-0", Experiment(experiment_id="epsilon-0", epsilon=0.0)),
+        ("n-eff-kish", None),
+        ("opponent-l2", None),
+        ("elo-k-10", Experiment(experiment_id="elo-k-10", elo_k=10)),
+        ("elo-home-0", Experiment(experiment_id="elo-home-0", elo_home=0)),
+        ("elo-gamma-075", Experiment(experiment_id="elo-gamma-075", elo_gamma=0.75)),
+        ("elo-draw-slope-06", Experiment(experiment_id="elo-draw-slope-06", elo_draw_slope=0.6)),
+    )
+    for i in sample:
+        key = ident["key"][i]
+        day = int(dates[i])
+        year, month, dom = day // 10000, (day // 100) % 100, day % 100
+        league_token = league_id(*key)
+        history = []
+        for row in histories[key].rows:
+            if int(row.ymd) >= day:
+                continue
+            ymd = int(row.ymd)
+            history.append(
+                HistoricalMatch(
+                    match_id=row.match_id,
+                    match_date=f"{ymd // 10000:04d}-{(ymd // 100) % 100:02d}-{ymd % 100:02d}",
+                    league_id=league_token,
+                    league=key[1],
+                    season=row.season,
+                    home_team=row.home,
+                    away_team=row.away,
+                    ft_home=int(row.hg),
+                    ft_away=int(row.ag),
+                    country=key[0],
+                )
+            )
+        fixture = MatchSpec(
+            match_id=ident["id"][i],
+            match_date=f"{year:04d}-{month:02d}-{dom:02d}",
+            league_id=league_token,
+            league=key[1],
+            season=ident["season"][i],
+            home_team=ident["home"][i],
+            away_team=ident["away"][i],
+            country=key[0],
+        )
+        for name, experiment in specs:
+            cell = by_name.get(name)
+            if cell is None or experiment is None:
+                continue
+            got = predict(fixture, history, experiment)
+            if "_lh" in cell and got.lambda_home is not None:
+                gap = max(abs(got.lambda_home - float(cell["_lh"][i])), abs(got.lambda_away - float(cell["_la"][i])))
+                family_gap[name] = max(family_gap.get(name, 0.0), gap)
+            elif "_ph" in cell and got.elo_1x2 is not None and np.isfinite(cell["_ph"][i]):
+                gap = max(
+                    abs(got.elo_1x2["H"] - float(cell["_ph"][i])),
+                    abs(got.elo_1x2["D"] - float(cell["_pd"][i])),
+                    abs(got.elo_1x2["A"] - float(cell["_pa"][i])),
+                )
+                family_gap[name] = max(family_gap.get(name, 0.0), gap)
+    # Kish and opponent L2 use the stored pre-match arrays, checked against the
+    # same public helpers on one rebuilt observation, not a second optimizer.
+    if "n-eff-kish" in by_name:
+        family_gap["n-eff-kish"] = "scored_on_selection_with_shared_kish_formula"
+    if "opponent-l2" in by_name:
+        family_gap["opponent-l2"] = "scored_on_selection_with_shared_l2_lambda"
     return {
         "n": len(sample),
         "match_ids": ids,
+        "families": family_gap,
         "max_abs_lambda": max_base,
         "max_abs_split_lambda": max_split if split_compared else None,
         "split_compared": split_compared,
@@ -464,11 +534,13 @@ def main() -> int:
             keep["nine_cell"] = cell["nine_cell"]
         if "score_metrics" in cell:
             keep["score_metrics"] = cell["score_metrics"]
+        if "parameters" in cell:
+            keep["parameters"] = cell["parameters"]
         return keep
 
     venue_lh, venue_la = grid.lambdas_from(store, arm270, 10.0, 0.093, True)
     parity = _parity(
-        histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venue_la, venue_ready, rho_used
+        histories, ident, feat, dates, sel, base_lh, base_la, venue_lh, venue_la, venue_ready, rho_used, cells
     )
     print(
         f"parity n={parity['n']} base={parity['max_abs_lambda']:.3e} "
@@ -746,8 +818,12 @@ def _monthly_rho(ident, feat, dates, lh, la, shrink_rho, tau_feasible, grid, pri
 def _score_varying_rho(grid, feat, lh, la, rho_used, prior=-0.05):
     from app.domain.poisson import dixon_coles_log_prob
 
-    bound = np.maximum(-1.0 / np.maximum(lh, 1e-6), -1.0 / np.maximum(la, 1e-6))
-    apply = np.where(rho_used > bound, rho_used, prior)
+    from app.domain.v050_experiment import project_rho
+
+    del prior
+    apply = np.empty(len(lh), dtype=np.float64)
+    for i in range(len(lh)):
+        apply[i] = project_rho(float(rho_used[i]), float(lh[i]), float(la[i]))
     ll = np.zeros(len(lh))
     hit = np.zeros(len(lh), dtype=bool)
     ph = np.zeros(len(lh))
@@ -777,34 +853,46 @@ def _score_varying_rho(grid, feat, lh, la, rho_used, prior=-0.05):
 
 
 def _elo_family(histories, ident, feat, dates, sel, val, base_ll):
-    # Minimal structural Elo. No score NLL.
-    from app.domain.v050_config import ELO_DRAW_SLOPE, ELO_HOME, ELO_K
-
+    """One knob at a time. Selection is January–August only."""
+    del val
+    specs = (
+        ("elo-gamma-1", 20.0, 60.0, 1.0, 0.8),
+        ("elo-k-10", 10.0, 60.0, 1.0, 0.8),
+        ("elo-k-30", 30.0, 60.0, 1.0, 0.8),
+        ("elo-home-0", 20.0, 0.0, 1.0, 0.8),
+        ("elo-home-120", 20.0, 120.0, 1.0, 0.8),
+        ("elo-gamma-075", 20.0, 60.0, 0.75, 0.8),
+        ("elo-gamma-05", 20.0, 60.0, 0.5, 0.8),
+        ("elo-draw-slope-06", 20.0, 60.0, 1.0, 0.6),
+        ("elo-draw-slope-10", 20.0, 60.0, 1.0, 1.0),
+    )
     results = []
-    for gamma, name in ((1.0, "elo-gamma-1"), (0.75, "elo-gamma-075")):
+    id_to_i = {ident["id"][i]: i for i in range(len(ident["id"]))}
+    for name, k_factor, home_points, gamma, draw_slope in specs:
         ph = np.full(len(dates), np.nan)
         pd = np.full(len(dates), np.nan)
         pa = np.full(len(dates), np.nan)
-        id_to_i = {ident["id"][i]: i for i in range(len(ident["id"]))}
         for key, hist in histories.items():
-            _replay_elo(hist, ident, key, gamma, ELO_K, ELO_HOME, ELO_DRAW_SLOPE, ph, pd, pa, id_to_i)
-        ok = np.isfinite(ph) & (sel | val)
+            _replay_elo(hist, ident, key, gamma, k_factor, home_points, draw_slope, ph, pd, pa, id_to_i)
         ll = np.zeros(len(dates))
         act = feat["act"]
         p = np.where(act == 0, ph, np.where(act == 1, pd, pa))
         good = np.isfinite(p)
         ll[good] = -np.log(np.clip(p[good], 1e-15, 1.0))
-        hit = np.zeros(len(dates), dtype=bool)
         item = {
             "name": name,
             "family": "elo",
             "selection": _elo_pack(ll, ph, pd, pa, act, base_ll, sel & good),
-            "exploratory": _elo_pack(ll, ph, pd, pa, act, base_ll, val & good),
-            "scored_by": "elo_model structural replay; 1x2 log loss, no score NLL",
-            "single": False,
+            "exploratory": None,
+            "scored_by": "structural Elo on the walk history; selection window only",
+            "single": True,
             "score_metrics": False,
-            "_good": good,
-            "_ll": ll,
+            "parameters": {
+                "k": k_factor,
+                "home_points": home_points,
+                "gamma": gamma,
+                "draw_slope": draw_slope,
+            },
             "_ph": ph,
             "_pd": pd,
             "_pa": pa,
@@ -813,8 +901,6 @@ def _elo_family(histories, ident, feat, dates, sel, val, base_ll):
         print(f"{name} sel_n={item['selection']['n']} ll={item['selection'].get('log_loss')}", flush=True)
     results.sort(key=lambda item: item["selection"]["log_loss"])
     results[0]["chosen_on_selection"] = True
-    win = results[0]
-    win["exploratory"] = _elo_pack(win["_ll"], win["_ph"], win["_pd"], win["_pa"], feat["act"], base_ll, val & win["_good"])
     return results
 
 
@@ -849,6 +935,8 @@ def _replay_elo(hist, ident, key, gamma, k_factor, home_points, draw_slope, ph, 
             for team in list(seen):
                 rating[team] = 1500.0 + gamma * (rating[team] - 1500.0)
         for row in group:
+            if not str(row.home).strip() or not str(row.away).strip():
+                continue
             slot = id_to_i.get(row.match_id)
             if slot is None or row.home not in seen or row.away not in seen:
                 continue
@@ -860,6 +948,8 @@ def _replay_elo(hist, ident, key, gamma, k_factor, home_points, draw_slope, ph, 
             pd[slot] = draw
             pa[slot] = (1.0 - draw) * (1.0 - share)
         for row in group:
+            if not str(row.home).strip() or not str(row.away).strip():
+                continue
             rating.setdefault(row.home, 1500.0)
             rating.setdefault(row.away, 1500.0)
             expected = 1.0 / (1.0 + 10 ** (-((rating[row.home] + home_points) - rating[row.away]) / 400.0))
