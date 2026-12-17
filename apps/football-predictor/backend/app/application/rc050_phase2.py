@@ -10,7 +10,9 @@ from app.application.rc050_inputs import (
     IDENTITY, MATCH_CONTEXT, canonical, clock, digest, freeze_history, information_time, iso, version_time,
 )
 from app.application.rc050_phase2_intake import sync_one
-from app.application.rc050_phase2_storage import POLICY, checked_child, load_json, obj_sha, put_json, state
+from app.application.rc050_phase2_storage import (
+    POLICY, checked_child, load_json, obj_sha, put_json, source_enrollments, state,
+)
 from app.application.predict import DEFAULT_PARAMS
 from app.domain.markets import total_goals_probs
 from app.domain.poisson import build_dixon_coles_matrix
@@ -38,8 +40,7 @@ def anchor(root, *, mode, authorization, runtime, now, qualified):
     dest = checked_child(root, "manifests", "protocol.json")
     policy = load_policy()
     fingerprint = {
-        "mode": mode, "runtime": runtime,
-        "policy": policy, "qualified": [[list(key), qualified[key]] for key in sorted(qualified)],
+        "mode": mode, "runtime": runtime, "policy": policy,
     }
     if not dest.exists():
         zone = ZoneInfo(policy["timezone"])
@@ -55,7 +56,21 @@ def anchor(root, *, mode, authorization, runtime, now, qualified):
     lock = load_json(dest)
     if any(lock.get(key) != value for key, value in fingerprint.items()):
         raise ValueError("PHASE2_PINNED_LAUNCH_INPUT_CHANGED")
+    source_enrollments(root, obj_sha(lock), new_scope=qualified, auth_sha=authorization, at=now)
     return lock
+
+
+def _scope(root, lock, qualified):
+    stored = source_enrollments(root, obj_sha(lock))
+    if not qualified.keys() <= stored.keys() or any(
+        stored[key]["mapping"] != mapping for key, mapping in qualified.items()
+    ):
+        raise ValueError("PHASE2_SOURCE_SCOPE_NOT_ENROLLED")
+    return {key: stored[key] for key in qualified}
+
+
+def _source_key(match):
+    return match["country"], match["league_id"], match["source_name"]
 
 
 def _batches(root, folder, role):
@@ -136,9 +151,10 @@ def _forecast(fixture, admitted, arms, htft_policy):
     return features
 
 
-def predict(root, lock, now):
+def predict(root, lock, now, qualified):
     """Only accepted fixtures/history; never opens settlements or its SQLite state."""
     _, arms, _ = rc050_config.load_config()
+    scope = _scope(root, lock, qualified)
     cutoff = now()
     history = _accepted(root, "history")
     counts = defaultdict(int)
@@ -162,6 +178,11 @@ def predict(root, lock, now):
             blocked(key, f, "fixture_ambiguous")
             continue
         kickoff = clock(f["kickoff_at"])
+        enrollment = scope.get(_source_key(f))
+        if (enrollment is None or cutoff < clock(enrollment["effective_at"])
+                or kickoff <= clock(enrollment["effective_at"])):
+            blocked(key, f, "source_not_active_at_cutoff")
+            continue
         if kickoff < clock(lock["starts_at"]):
             counts["outside_locked_start"] += 1
             continue
@@ -182,7 +203,9 @@ def predict(root, lock, now):
         snap_sha = obj_sha(snap)
         put_json(checked_child(root, "ledger", "snapshots", f"{snap_sha}.json"), snap)
         row = {"key": key, "fixture": f, "features": features, "mode": lock["mode"], "cutoff": iso(cutoff),
-               "issued_at": iso(issued), "snapshot_sha256": snap_sha, "protocol_sha256": obj_sha(lock)}
+               "issued_at": iso(issued), "snapshot_sha256": snap_sha, "protocol_sha256": obj_sha(lock),
+               "source_effective_at": enrollment["effective_at"],
+               "source_authorization_sha256": enrollment["authorization_sha256"]}
         row_sha = obj_sha(row)
         put_json(checked_child(root, "predictions", "private", f"{row_sha}.json"), row)
         if not issued <= now() < kickoff:
@@ -219,6 +242,20 @@ def _forecasts(root, lock):
             raise ValueError("PHASE2_DUPLICATE_FORECAST_KEY")
         output[row["key"]] = row
     return output
+
+
+def _active_forecasts(root, lock, qualified):
+    scope = _scope(root, lock, qualified)
+    active = {}
+    for key, forecast in _forecasts(root, lock).items():
+        match = forecast["fixture"]
+        row = scope.get(_source_key(match))
+        if (row is not None and forecast.get("source_effective_at") == row["effective_at"]
+                and forecast.get("source_authorization_sha256") == row["authorization_sha256"]
+                and clock(forecast["cutoff"]) >= clock(row["effective_at"])
+                and clock(match["kickoff_at"]) > clock(row["effective_at"])):
+            active[key] = forecast
+    return active
 
 
 def _latest_actuals(db):
@@ -271,7 +308,7 @@ def results(root, lock, now, qualified):
                 counts["already_committed"] += 1
                 continue
             if pred is None:
-                pred = _forecasts(root, lock)
+                pred = _active_forecasts(root, lock, qualified)
             admitted = []
             rejected = list(batch["rejected"])
             at = now()
@@ -329,7 +366,7 @@ def evaluate(root, lock, qualified):
             seal = _read_record(db, "line_seals", line)
             if not seal:
                 if preds is None:
-                    preds = _forecasts(root, lock)
+                    preds = _active_forecasts(root, lock, qualified)
                     actuals, conflicts = _latest_actuals(db)
                 _, counts, excluded = metrics.members(line, preds, actuals, qualified)
                 inactive = line == "htft" and lock["policy"]["htft"] == "disabled"

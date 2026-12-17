@@ -46,7 +46,7 @@ def dispatch(root, landing, trust, lock, qualified, task, *, now=utc_now):
     if task == "predict":
         if not any(storage.checked_child(root, "fixtures", "accepted", "fixtures").glob("*.json")):
             raise ValueError("PHASE2_NO_ACCEPTED_FIXTURE_BATCH")
-        return phase2.predict(root, lock, now)
+        return phase2.predict(root, lock, now, qualified)
     if task == "results":
         outcome = phase2.results(root, lock, now, qualified)
         if not outcome["receipts"]:
@@ -100,6 +100,8 @@ def main(argv=None):
     run = subs.add_parser("run-task")
     run.add_argument("--registration", type=Path, required=True)
     run.add_argument("--task", choices=storage.TASKS, required=True)
+    capture = subs.add_parser("windows-capture-preflight", help="read-only check; never invokes the collector")
+    capture.add_argument("--registration", type=Path, required=True)
     provision = subs.add_parser("prepare-storage")
     provision.add_argument("--root", type=Path, required=True)
     provision.add_argument("--storage-id", required=True)
@@ -108,6 +110,12 @@ def main(argv=None):
     try:
         if args.command == "run-task":
             result = run_task(args.registration, args.task)
+        elif args.command == "windows-capture-preflight":
+            if os.environ.get("FOOTBALL_RC050_ENABLED") != "1":
+                result = {"status": "DISABLED"}
+            else:
+                storage.authorize(args.registration, "sync", utc_now(), windows_capture=True)
+                result = {"status": "READY", "source_id": "zqszsc-page", "mode": "DIAGNOSTIC_ONLY"}
         elif args.command == "prepare-storage":
             result = storage.init_storage(args.root, mode="formal", storage_id=args.storage_id)
         else:

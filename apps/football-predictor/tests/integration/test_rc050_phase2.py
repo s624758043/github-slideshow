@@ -21,6 +21,8 @@ def test_default_off_command_never_reads_registration(tmp_path, capsys, monkeypa
     monkeypatch.delenv("FOOTBALL_RC050_ENABLED", raising=False)
     assert runner.main(["run-task", "--task", "sync", "--registration", str(tmp_path / "missing")]) == 0
     assert json.loads(capsys.readouterr().out) == {"status": "DISABLED", "task": "sync"}
+    assert runner.main(["windows-capture-preflight", "--registration", str(tmp_path / "missing")]) == 0
+    assert json.loads(capsys.readouterr().out) == {"status": "DISABLED"}
     assert not list(tmp_path.iterdir())
 
 
@@ -53,7 +55,8 @@ def test_launch_requires_storage_source_proof_and_task_principal(tmp_path, monke
     marker = storage.init_storage(root, mode="formal", storage_id="test-formal")
     registry = tmp_path / "catalogue.json"
     registry.write_bytes(storage.REGISTRY.read_bytes())
-    candidates = upstream.load_registry(registry)["candidates"][:8]
+    catalogue = upstream.load_registry(registry)
+    candidates = catalogue["candidates"][:8]
     monkeypatch.setattr(storage, "REGISTRY", registry)
     good_sid = "S-1-5-21-1-2-3-1001"
     separate_sid = "S-1-5-21-1-2-3-1002"
@@ -63,7 +66,8 @@ def test_launch_requires_storage_source_proof_and_task_principal(tmp_path, monke
         source = {**{k: candidate[k] for k in ("country", "league_id", "source_name")},
                   "hosts": [upstream.official_host(candidate["official_url"])], "status": "qualified"}
         proof = {**source, "schema": "rc050-phase2-qualification-v1",
-                 "verified_at": iso(now - timedelta(minutes=5)), "evidence_references": ["test-only"]}
+                 "verified_at": iso(now - timedelta(minutes=5)), "evidence_references": ["test-only"],
+                 "verified_fields": dict.fromkeys(catalogue["required_fields"], "test-only")}
         sha = storage.obj_sha(proof)
         if i < 7:
             storage.put_json(trust / "qualifications" / f"{sha}.json", proof)
@@ -93,9 +97,29 @@ def test_launch_requires_storage_source_proof_and_task_principal(tmp_path, monke
         storage.authorize(registration, "sync", now)
     storage.put_json(trust / "qualifications" / f"{sha}.json", proof)
     assert len(storage.authorize(registration, "sync", now)[3]) == 8
-    set_registration({**reg, "qualified": sources[:-1]})
-    with pytest.raises(ValueError, match="EIGHT_QUALIFIED"):
+    set_registration({**reg, "qualified": []})
+    with pytest.raises(ValueError, match="AT_LEAST_ONE_QUALIFIED"):
         storage.authorize(registration, "sync", now)
+    set_registration({**reg, "qualified": sources[:1]})
+    assert len(storage.authorize(registration, "sync", now)[3]) == 1
+    with pytest.raises(ValueError, match="CAPTURE_NOT_EXPLICITLY_AUTHORIZED"):
+        storage.authorize(registration, "sync", now, windows_capture=True)
+    tasks = {task: {"authorized": task == "sync", "windows_sid": good_sid if task == "sync" else None}
+             for task in storage.TASKS}
+    windows = {"country": "TEST", "league_id": "example", "source_name": "sporttery_windows",
+               "hosts": ["www.sporttery.cn"], "status": "qualified"}
+    proof = {**windows, "schema": "rc050-phase2-qualification-v1",
+             "verified_at": iso(now - timedelta(minutes=5)), "evidence_references": ["test-only"],
+             "verified_fields": dict.fromkeys(catalogue["required_fields"], "test-only")}
+    windows_sha = storage.obj_sha(proof)
+    storage.put_json(trust / "qualifications" / f"{windows_sha}.json", proof)
+    set_registration({**reg, "qualified": [{**windows, "qualification_evidence_sha256": windows_sha}],
+                      "tasks": tasks, "windows_capture": {"authorized": True, "source_id": "zqszsc-page"}})
+    before_audit_files = sorted((root / "manifests/authorizations").glob("*.json"))
+    assert len(storage.authorize(registration, "sync", now, windows_capture=True)[3]) == 1
+    assert sorted((root / "manifests/authorizations").glob("*.json")) == before_audit_files
+    with pytest.raises(ValueError, match="TASK_NOT_AUTHORIZED"):
+        storage.authorize(registration, "predict", now)
     set_registration(reg)
     registration.write_bytes(registration.read_bytes() + b"\n")
     with pytest.raises(ValueError, match="AUTHORIZATION_SHA256_MISMATCH"):
@@ -103,7 +127,7 @@ def test_launch_requires_storage_source_proof_and_task_principal(tmp_path, monke
 
 
 def test_staging_hashes_bind_capture_and_ingest_is_write_once(tmp_path):
-    run, landing, trust, qualified, lock = setup(tmp_path)
+    run, landing, trust, qualified, lock = setup(tmp_path, leagues=("L1",))
     issue = LOCK_AT + timedelta(days=1)
     m = fixture("L1", "identity", issue + timedelta(hours=2))
     pack = stage(landing, trust, "fixture", issue, fixtures=[m])
@@ -122,7 +146,7 @@ def test_staging_hashes_bind_capture_and_ingest_is_write_once(tmp_path):
         storage.put_json(accepted, {**body, "rows": []})
     accepted.write_text(canonical({**body, "rows": []}))
     with pytest.raises(ValueError, match="ACCEPTED_INPUT_HASH_CHANGED"):
-        phase2.predict(run, lock, lambda: issue)
+        phase2.predict(run, lock, lambda: issue, qualified)
 
 
 def test_synthetic_capture_is_not_formal_and_missing_completion_does_not_settle(tmp_path):
@@ -154,7 +178,7 @@ def test_forecast_does_not_read_settlement_state_or_invent_postkick_ht(tmp_path,
         def must_not_open(*args, **kwargs):
             pytest.fail("prediction accessed result-state DB")
         blocked.setattr(phase2, "state", must_not_open)
-        counts = phase2.predict(run, lock, lambda: issue)["counts"]
+        counts = phase2.predict(run, lock, lambda: issue, qualified)["counts"]
     assert counts == {"frozen": 1, "missed_no_backfill": 1}
     pred = phase2._forecasts(run, lock)
     only = next(iter(pred.values()))
@@ -175,17 +199,19 @@ def test_forecast_does_not_read_settlement_state_or_invent_postkick_ht(tmp_path,
 
 
 def test_first_crossing_transaction_recovers_on_failed_leaf_seal(tmp_path, monkeypatch):
-    run, landing, trust, qualified, lock = setup(tmp_path)
     # Small injected gates exercise transaction failure, not the formal thresholds.
-    for line in lock["policy"]["lines"]:
-        lock["policy"]["lines"][line] = {"matches": 1, "leagues": 1, "months": 1}
+    small_policy = phase2.load_policy()
+    for line in small_policy["lines"]:
+        small_policy["lines"][line] = {"matches": 1, "leagues": 1, "months": 1}
+    monkeypatch.setattr(phase2, "load_policy", lambda: small_policy)
+    run, landing, trust, qualified, lock = setup(tmp_path, leagues=("L1",))
     issue = LOCK_AT + timedelta(days=1)
     upcoming = fixture("L1", "candidate", issue + timedelta(hours=3))
     history = [result(fixture("L1", str(i), issue - timedelta(days=i+1)), (2, 1), (1, 0)) for i in range(31)]
     stage(landing, trust, "fixture", issue - timedelta(minutes=5), fixtures=[upcoming], history=history)
     phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=issue)
     phase2.fixtures(run)
-    phase2.predict(run, lock, lambda: issue)
+    phase2.predict(run, lock, lambda: issue, qualified)
     after = issue + timedelta(hours=6)
     stage(landing, trust, "settle", after, results=[result(upcoming, (2, 1), (None, None))])
     phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=after)
@@ -210,6 +236,10 @@ def test_first_crossing_transaction_recovers_on_failed_leaf_seal(tmp_path, monke
         "hda": "EVALUATED", "score": "EVALUATED", "totals": "EVALUATED", "htft": "COLLECTING"
     }, {line: x.get("exclusions") for line, x in before["lines"].items()}
     after += timedelta(days=1)
+    expanded = {**qualified, ("SYNTHETIC", "L2", "synthetic_phase2"): {"status": "synthetic_only", "hosts": []}}
+    assert phase2.anchor(run, qualified=expanded, mode="synthetic", authorization=digest(b"append L2"),
+                         runtime=lock["runtime"], now=after) == lock
+    qualified = expanded
     stage(landing, trust, "label-correction", after,
           results=[result(upcoming, (1, 1), (1, 0), known_at=after)])
     phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=after)
@@ -232,6 +262,9 @@ def test_500_results_from_only_seven_qualified_leagues_do_not_seal(tmp_path, mon
         target = fixture(f"L{i % 7 + 1}", str(i), kickoff)
         key = canonical([target[k] for k in IDENTITY])
         preds[key] = {"key": key, "fixture": target,
+                      "cutoff": iso(kickoff - timedelta(hours=1)),
+                      "source_effective_at": iso(LOCK_AT),
+                      "source_authorization_sha256": "synthetic-only",
                       "features": {"elo": dict.fromkeys(ARMS, home_probs), "dc": home_probs}}
         actuals.append(result(target, (2, 1), (None, None)))
     monkeypatch.setattr(phase2, "_forecasts", lambda *args: preds)
@@ -242,3 +275,52 @@ def test_500_results_from_only_seven_qualified_leagues_do_not_seal(tmp_path, mon
     assert hda["status"] == "COLLECTING"
     assert hda["observed"] == {"matches": 500, "leagues": 7, "months": 2}
     assert "metrics" not in hda
+
+
+def test_new_source_is_added_to_same_window_without_retroactive_samples(tmp_path, monkeypatch):
+    run, landing, trust, first_scope, lock = setup(tmp_path, leagues=("L1",))
+    effective = LOCK_AT + timedelta(days=3)
+    new_key = ("SYNTHETIC", "L2", "synthetic_phase2")
+    expanded = {**first_scope, new_key: {"status": "synthetic_only", "hosts": []}}
+    new_auth = digest(b"synthetic independent addition")
+    repeated = phase2.anchor(run, qualified=expanded, mode="synthetic", authorization=new_auth,
+                             runtime=lock["runtime"], now=effective)
+    assert repeated == lock
+    scopes = storage.source_enrollments(run, storage.obj_sha(lock))
+    assert scopes[new_key]["effective_at"] == iso(effective)
+    assert scopes[new_key]["authorization_sha256"] == new_auth
+    first_key = next(iter(first_scope))
+    assert scopes[first_key]["effective_at"] == iso(LOCK_AT)
+    with pytest.raises(ValueError, match="APPEND_ONLY"):
+        phase2.anchor(run, qualified=first_scope, mode="synthetic", authorization=new_auth,
+                      runtime=lock["runtime"], now=effective)
+    changed = {**expanded, new_key: {"status": "different", "hosts": []}}
+    with pytest.raises(ValueError, match="APPEND_ONLY"):
+        phase2.anchor(run, qualified=changed, mode="synthetic", authorization=new_auth,
+                      runtime=lock["runtime"], now=effective)
+
+    previous = fixture("L2", "previous", effective - timedelta(hours=1))
+    premature = fixture("L2", "premature", effective + timedelta(hours=4))
+    following = fixture("L2", "following", effective + timedelta(hours=4))
+    history = [result(fixture("L2", str(i), effective - timedelta(days=i+1)), (2, 1), (1, 0)) for i in range(31)]
+    captured = effective - timedelta(minutes=90)
+    stage(landing, trust, "new-source-fixtures", captured, fixtures=[previous, following], history=history)
+    phase2.sync(run, landing, trust, qualified=expanded, lock=lock, now=effective)
+    phase2.fixtures(run)
+    assert phase2.predict(run, lock, lambda: effective, expanded)["counts"] == {
+        "frozen": 1, "source_not_active_at_cutoff": 1
+    }
+    valid = phase2._forecasts(run, lock)
+    [legit] = valid.values()
+    # Even a supplied forecast with matching authority cannot be backdated into the new cohort.
+    unsafe_key = canonical([premature[k] for k in IDENTITY])
+    unsafe = {**legit, "key": unsafe_key, "fixture": premature, "cutoff": iso(effective - timedelta(seconds=1))}
+    monkeypatch.setattr(phase2, "_forecasts", lambda *args: valid | {unsafe_key: unsafe})
+    post = effective + timedelta(hours=7)
+    stage(landing, trust, "labels", post,
+          results=[result(m, (2, 1), (1, 0)) for m in (previous, premature, following)])
+    phase2.sync(run, landing, trust, qualified=expanded, lock=lock, now=post)
+    assert phase2.results(run, lock, lambda: post, expanded)["counts"]["accepted"] == 1
+    report = phase2.evaluate(run, lock, expanded)
+    assert all(row["status"] == "COLLECTING" and "metrics" not in row for row in report["lines"].values())
+    assert report["lines"]["hda"]["observed"] == {"matches": 1, "leagues": 1, "months": 1}

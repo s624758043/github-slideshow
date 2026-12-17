@@ -71,12 +71,12 @@ def stage(landing, trust, name, captured, **roles):
     return pack
 
 
-def setup(root):
+def setup(root, *, leagues=LEAGUES):
     run, landing, trust = (root / name for name in ("run", "landing", "independent-trust"))
     for path in (run, landing, trust):
         path.mkdir()
     storage.init_storage(run, mode="synthetic", storage_id="synthetic-phase2-smoke")
-    qualified = {(COUNTRY, league, SOURCE): {"status": "synthetic_only", "hosts": []} for league in LEAGUES}
+    qualified = {(COUNTRY, league, SOURCE): {"status": "synthetic_only", "hosts": []} for league in leagues}
     lock = phase2.anchor(run, qualified=qualified, mode="synthetic", authorization="synthetic-only",
                          runtime=storage.runtime_manifest(), now=LOCK_AT)
     return run, landing, trust, qualified, lock
@@ -96,8 +96,8 @@ def smoke(root):
               fixtures=targets, history=history)
         phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=issue)
         phase2.fixtures(run)
-        assert phase2.predict(run, lock, lambda: issue)["counts"]["frozen"] == 250
-        assert phase2.predict(run, lock, lambda: issue)["counts"]["already_frozen"] >= 250
+        assert phase2.predict(run, lock, lambda: issue, qualified)["counts"]["frozen"] == 250
+        assert phase2.predict(run, lock, lambda: issue, qualified)["counts"]["already_frozen"] >= 250
         post = issue + timedelta(hours=6)
         labels = [result(f, (21, 0) if wave == 2 and i < 3 else (2, 1), (None, None))
                   for i, f in enumerate(targets)]
@@ -157,7 +157,7 @@ def smoke_source_receipt(root, manifest, expected_sha):
     transfer = phase2.sync(run, landing, trust, lock=lock, qualified=qualified, now=latest)
     inputs = phase2.fixtures(run)
     assert inputs["fixtures"] == 1 and inputs["history"] == 1 and inputs["rejected"] == 0
-    prediction = phase2.predict(run, lock, lambda: latest)
+    prediction = phase2.predict(run, lock, lambda: latest, qualified)
     assert prediction["counts"] == {"missed_no_backfill": 1}
     phase2.results(run, lock, lambda: latest, qualified)
     actual = storage.load_json(run / "settlements/batches" / f"{pack.name}.json")

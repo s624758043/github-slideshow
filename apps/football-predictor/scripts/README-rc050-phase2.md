@@ -66,14 +66,17 @@ filesystem must support same-volume hard links for no-overwrite publication.
 exact host/runtime. Fill a local registration based on the disabled example
 only after approval. Its independently provided SHA-256 is
 `FOOTBALL_RC050_AUTH_SHA256`. It binds the runtime, catalogue bytes, approved
-storage marker, transfer/trust roots, eight or more exact qualified
-country/league/source keys, an approval interval, and all six task SIDs.
+storage marker, transfer/trust roots, at least one exact qualified
+country/league/source key, an approval interval and a per-task grant. A
+task without its own grant cannot run; unrelated tasks may remain disabled.
 For each qualification put the independently verified
 `<trust>/qualifications/<qualification_evidence_sha256>.json` with
 `schema: "rc050-phase2-qualification-v1"`, `status: "qualified"`, exact
 `country`, `league_id`, `source_name`, HTTPS host allowlist `hosts`,
-`verified_at`, and `evidence_references`. A candidate catalogue is not an
-approval. No rule auto-promotes candidates or synthetic fixtures.
+`verified_at`, `evidence_references`, and `verified_fields`: each field
+required by the source catalogue mapped to an evidence reference. A
+candidate catalogue is not an approval. No rule auto-promotes candidates
+or synthetic fixtures.
 
 On Windows, verify separate least-privilege SIDs; `predict` must not share
 the identity of `sync`, `results`, or `evaluate`. In addition to the SID
@@ -92,7 +95,47 @@ requires `FOOTBALL_RC050_ENABLED=1`, an independently verified unexpired
 registration, approved SID and storage, and the qualified sources before it
 can access staged work. With the switch absent it returns `DISABLED`
 before reading any registration. Renewing authorization without changing
-the cohort inputs does not reset the protocol clock.
+the cohort inputs does not reset the protocol clock. A larger approved
+scope can append newly qualified sources to the same ledger. The local
+append record pins the approved registration SHA-256, qualification and
+effective UTC observed by the runner. Existing mappings cannot be
+removed/replaced, the original cohort start is unchanged, and only
+forecasts with cutoff at or after their qualification became effective
+and subsequent kickoff may count. Pause scheduling before swapping the
+approved registration and rerun the gates; a revoked source must not
+continue running. No model metrics govern source admission.
+
+### Optional Windows-only Sporttery diagnostic hook
+
+The receipt tool `pack-windows` only packages already saved raw responses;
+it has no network fetcher or verified result exporter. The Project has a
+separate previously approved Windows-only `run_local_collector.bat` whose
+allowlisted `zqszsc-page` is a sales-schedule probe, not the result feed.
+If an authorized operator needs that one diagnostic probe, enable it
+**separately** in the approved registration's `windows_capture`
+(`authorized: true`, `source_id: "zqszsc-page"`). It additionally needs
+an active explicit Sporttery qualification and sync principal. No
+scheduled action launches it.
+
+On the approved Windows host only, under the approved sync identity:
+
+```powershell
+$validation = & py -3 .\scripts\v050_rc_phase2.py windows-capture-preflight --registration $ApprovedRegistration
+if ($LASTEXITCODE -ne 0) { throw 'Windows capture authorization rejected' }
+$check = ($validation -join [Environment]::NewLine) | ConvertFrom-Json
+if ($check.status -ne 'READY' -or $check.source_id -ne 'zqszsc-page') { throw 'Windows capture is disabled' }
+& (Join-Path $ApprovedLegacyRoot 'run_local_collector.bat') --source-id zqszsc-page --data-root $ApprovedDiagnosticRoot
+```
+
+Preflight makes no network request and does not start the collector. Keep
+the diagnostic output root persistent so the approved legacy collector's
+circuit breaker is retained. The final line is an explicit manual,
+approved diagnostic action; it must not be used in Linux or a new
+automatic task. A sales-page shell, a transport error or a diagnostic
+timestamp is not a trusted actual result or its regulatory-time completion.
+Once a properly captured result is independently verified, use the
+existing offline bundle/handoff documented in
+[`README-rc050-sources.md`](README-rc050-sources.md).
 
 Each task has a crash-releasing lock, immutable outcome/event files under
 `ledger/events/<task>`, and failures recorded under `ledger/alerts/<task>`

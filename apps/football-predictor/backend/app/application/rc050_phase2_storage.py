@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -133,6 +133,39 @@ def state(root, *, initialize=False, readonly=False):
         db.close()
 
 
+def source_enrollments(root, protocol_sha, *, new_scope=None, auth_sha=None, at=None):
+    """Local append-only source scope with trusted observed activation, not backdating."""
+    path = checked_child(root, "ledger", "qualified-sources.sqlite3")
+    uri = path.as_uri() + ("?mode=ro" if new_scope is None else "?mode=rwc")
+    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db, db:
+        db.execute("PRAGMA recursive_triggers=ON")
+        if new_scope is not None:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS enrolled (league TEXT PRIMARY KEY, body TEXT NOT NULL)")
+            for action in ("UPDATE", "DELETE"):
+                db.execute(f"CREATE TRIGGER IF NOT EXISTS enrolled_{action} BEFORE {action} ON enrolled "
+                           "BEGIN SELECT RAISE(ABORT,'immutable qualified sources'); END")
+        rows = [json.loads(body) for (body,) in db.execute("SELECT body FROM enrolled")]
+        if any(row["protocol_sha256"] != protocol_sha for row in rows):
+            raise ValueError("PHASE2_REGISTRATION_PROTOCOL_MISMATCH")
+        existing = {tuple(row["source"]): row for row in rows}
+        if new_scope is not None:
+            if not existing.keys() <= new_scope.keys() or any(
+                new_scope[key] != row["mapping"] for key, row in existing.items()
+            ):
+                raise ValueError("PHASE2_QUALIFICATIONS_APPEND_ONLY")
+            if any(clock(row["effective_at"]) > at for row in rows):
+                raise ValueError("PHASE2_CLOCK_BEFORE_QUALIFICATION")
+            for key, mapping in sorted(new_scope.items()):
+                if key in existing:
+                    continue
+                row = {"source": list(key), "mapping": mapping, "protocol_sha256": protocol_sha,
+                       "effective_at": iso(at), "authorization_sha256": auth_sha}
+                db.execute("INSERT INTO enrolled VALUES(?,?)", (canonical(key[:2]), canonical(row)))
+                existing[key] = row
+        return existing
+
+
 def windows_sid():
     if sys.platform != "win32":
         raise ValueError("FORMAL_SCHEDULER_REQUIRES_WINDOWS")
@@ -179,7 +212,7 @@ def _disjoint(*paths):
                    for j, q in enumerate(paths) if i != j)
 
 
-def authorize(path, task, now):
+def authorize(path, task, now, *, windows_capture=False):
     """No production task starts unless a trusted approval and OS identity both match."""
     raw = Path(path).read_bytes()
     if digest(raw) != os.environ.get("FOOTBALL_RC050_AUTH_SHA256"):
@@ -192,15 +225,19 @@ def authorize(path, task, now):
             or not clock(reg["approved_at"]) <= now < clock(reg["valid_until"])):
         raise ValueError("PHASE2_NOT_LAUNCH_AUTHORIZED")
     if set(reg["tasks"]) != set(TASKS) or any(
-        grant.get("authorized") is not True or not SID.fullmatch(grant.get("windows_sid") or "")
+        type(grant.get("authorized")) is not bool
+        or (grant["authorized"] and not SID.fullmatch(grant.get("windows_sid") or ""))
         for grant in reg["tasks"].values()
     ):
-        raise ValueError("PHASE2_ALL_SIX_TASK_AUTHORIZATIONS_REQUIRED")
-    predictor = reg["tasks"]["predict"]["windows_sid"].upper()
-    if predictor in {reg["tasks"][name]["windows_sid"].upper()
-                     for name in ("sync", "results", "evaluate")}:
+        raise ValueError("PHASE2_TASK_AUTHORIZATION_REGISTRY_INVALID")
+    grants = {name: grant["windows_sid"].upper() for name, grant in reg["tasks"].items()
+              if grant["authorized"]}
+    if task not in grants:
+        raise ValueError("PHASE2_TASK_NOT_AUTHORIZED")
+    if grants.get("predict") and grants["predict"] in {grants.get(name)
+                                                       for name in ("sync", "results", "evaluate")}:
         raise ValueError("PHASE2_PREDICTION_SID_MUST_BE_ISOLATED")
-    if windows_sid() != reg["tasks"][task]["windows_sid"].upper():
+    if windows_sid() != grants[task]:
         raise ValueError("PHASE2_TASK_PRINCIPAL_MISMATCH")
     runtime = runtime_manifest()
     if obj_sha(runtime) != reg["runtime_sha256"]:
@@ -237,23 +274,35 @@ def authorize(path, task, now):
         elif key not in candidates or candidates[key] not in row["hosts"]:
             raise ValueError("PHASE2_QUALIFICATION_NOT_BOUND_TO_SOURCE_CATALOGUE")
         qualified[key] = row
-    if len(qualified) < 8:
-        raise ValueError("PHASE2_EIGHT_QUALIFIED_LEAGUES_REQUIRED")
+    if not qualified:
+        raise ValueError("PHASE2_AT_LEAST_ONE_QUALIFIED_SOURCE_REQUIRED")
     for (country, league, source), row in qualified.items():
         sha = row["qualification_evidence_sha256"]
         approval_path = checked_child(trust, "qualifications", f"{sha}.json")
         proof = load_json(approval_path)
+        references = proof.get("evidence_references")
+        verified_fields = proof.get("verified_fields")
         if (digest(approval_path.read_bytes()) != sha or proof.get("schema") != "rc050-phase2-qualification-v1"
                 or proof.get("status") != "qualified" or
                 (proof.get("country"), proof.get("league_id"), proof.get("source_name")) != (country, league, source)
                 or proof.get("hosts") != row["hosts"]
-                or not proof.get("evidence_references")
+                or not isinstance(references, list) or not references
+                or any(not isinstance(ref, str) or not ref.strip() for ref in references)
+                or not isinstance(verified_fields, dict)
+                or set(verified_fields) != set(catalogue["required_fields"])
+                or any(ref not in references for ref in verified_fields.values())
                 or clock(proof["verified_at"]) > now):
             raise ValueError("PHASE2_QUALIFICATION_PROOF_MISMATCH")
-    put_json(checked_child(root, "manifests", "authorizations", f"{auth_sha}.json"),
-             {"registration_id": reg["registration_id"], "sha256": auth_sha,
-              "approved_at": reg["approved_at"], "valid_until": reg["valid_until"],
-              "authorized_tasks": reg["tasks"]})
+    if windows_capture:
+        if (task != "sync" or reg.get("windows_capture") != {"authorized": True, "source_id": "zqszsc-page"}
+                or not any(key[2] == "sporttery_windows" and "www.sporttery.cn" in row["hosts"]
+                           for key, row in qualified.items())):
+            raise ValueError("PHASE2_WINDOWS_CAPTURE_NOT_EXPLICITLY_AUTHORIZED")
+    else:
+        put_json(checked_child(root, "manifests", "authorizations", f"{auth_sha}.json"),
+                 {"registration_id": reg["registration_id"], "sha256": auth_sha,
+                  "approved_at": reg["approved_at"], "valid_until": reg["valid_until"],
+                  "authorized_tasks": reg["tasks"]})
     return root, landing, trust, qualified, auth_sha, runtime
 
 

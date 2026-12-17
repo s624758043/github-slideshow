@@ -9,6 +9,7 @@
   "source_registry_sha256": null,
   "storage": {"root": null, "marker_sha256": null, "landing_root": null, "trust_root": null},
   "qualified": [],
+  "windows_capture": {"authorized": false, "source_id": "zqszsc-page"},
   "tasks": {
     "fixtures": {"authorized": false, "windows_sid": null},
     "predict": {"authorized": false, "windows_sid": null},
