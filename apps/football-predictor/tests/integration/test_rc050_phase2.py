@@ -1,12 +1,16 @@
 import json
 import sqlite3
+import subprocess
+import sys
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
 from app.application import rc050_phase2 as phase2
 from app.application import rc050_phase2_metrics as metrics
 from app.application import rc050_phase2_storage as storage
+from app.application import rc050_source_evidence as upstream
 from app.application.rc050_config import ARMS
 from app.application.rc050_inputs import IDENTITY, canonical, digest, iso
 from scripts import v050_rc_phase2 as runner
@@ -20,6 +24,27 @@ def test_default_off_command_never_reads_registration(tmp_path, capsys, monkeypa
     assert not list(tmp_path.iterdir())
 
 
+def test_source_and_phase2_clis_share_the_synthetic_receipt_contract(tmp_path):
+    scripts = Path(runner.__file__).resolve().parent
+    upstream_result = subprocess.run(
+        [sys.executable, str(scripts / "v050_rc_sources.py"), "smoke", "--inbox", str(tmp_path)],
+        check=True, capture_output=True, text=True,
+    )
+    receipt = json.loads(upstream_result.stdout)
+    assert receipt["normalized_rows"] == {"fixtures": 1, "history": 1, "results": 1}
+    downstream_result = subprocess.run(
+        [sys.executable, str(scripts / "v050_rc_phase2_smoke.py"), "--source-manifest", receipt["manifest"],
+         "--expected-manifest-sha256", receipt["manifest_sha256"]],
+        check=True, capture_output=True, text=True,
+    )
+    output = json.loads(downstream_result.stdout)
+    assert output["manifest_sha256"] == receipt["manifest_sha256"]
+    assert output["normalized_inputs"]["fixtures"] == output["normalized_inputs"]["history"] == 1
+    assert output["prediction"]["counts"] == {"missed_no_backfill": 1}
+    assert output["target_result_status"] == "NO_FROZEN_PREDICTION"
+    assert output["formal_sample_count"] == 0
+
+
 def test_launch_requires_storage_source_proof_and_task_principal(tmp_path, monkeypatch):
     now = LOCK_AT
     root, landing, trust = (tmp_path / name for name in ("data", "landing", "independent"))
@@ -27,15 +52,16 @@ def test_launch_requires_storage_source_proof_and_task_principal(tmp_path, monke
         path.mkdir()
     marker = storage.init_storage(root, mode="formal", storage_id="test-formal")
     registry = tmp_path / "catalogue.json"
-    registry.write_text('{"meaning":"candidate catalog, not authorization"}')
+    registry.write_bytes(storage.REGISTRY.read_bytes())
+    candidates = upstream.load_registry(registry)["candidates"][:8]
     monkeypatch.setattr(storage, "REGISTRY", registry)
     good_sid = "S-1-5-21-1-2-3-1001"
     separate_sid = "S-1-5-21-1-2-3-1002"
     monkeypatch.setattr(storage, "windows_sid", lambda: good_sid)
     sources = []
-    for i in range(8):
-        source = {"country": "TestCountry", "league_id": f"L{i}", "source_name": "official_test",
-                  "hosts": ["test.invalid"], "status": "qualified"}
+    for i, candidate in enumerate(candidates):
+        source = {**{k: candidate[k] for k in ("country", "league_id", "source_name")},
+                  "hosts": [upstream.official_host(candidate["official_url"])], "status": "qualified"}
         proof = {**source, "schema": "rc050-phase2-qualification-v1",
                  "verified_at": iso(now - timedelta(minutes=5)), "evidence_references": ["test-only"]}
         sha = storage.obj_sha(proof)

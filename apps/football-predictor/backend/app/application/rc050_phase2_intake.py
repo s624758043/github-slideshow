@@ -7,16 +7,20 @@ from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 from app.application import rc050_inputs as base
+from app.application import rc050_source_evidence as upstream
 from app.application.rc050_phase2_storage import SHA, TAG, atomic_bytes, checked_child, load_json, obj_sha, put_json
 
 ROLES = {"fixtures": "fixtures", "history": "results", "results": "results"}
 CAPTURE_METHODS = {"official_public_get", "windows_local"}
 
 
-def _read_pinned(path, sha):
+def _read_pinned(path, sha, *, limit=upstream.MAX_RECEIPT_BYTES):
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise ValueError("PHASE2_INVALID_RECEIPT_HASH")
-    raw = path.read_bytes()
+    with path.open("rb") as file:
+        raw = file.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("PHASE2_TRANSFER_FILE_TOO_LARGE")
     if base.digest(raw) != sha:
         raise ValueError(f"PHASE2_RECEIPT_HASH_MISMATCH: {path.name}")
     return raw
@@ -40,15 +44,23 @@ def _capture_key(item):
 
 
 def _evidence(path, expected, *, source, qualified, mode, now):
-    raw = _read_pinned(path, expected)
-    manifest = _parse(raw)
+    if source in (upstream.JLEAGUE, upstream.WINDOWS):
+        verified = upstream.verify(path, expected_manifest_sha256=expected, allow_synthetic=mode == "synthetic")
+        raw, manifest, blobs = verified.manifest_raw, verified.manifest, verified.blobs
+    else:
+        raw = _read_pinned(path, expected, limit=upstream.MAX_MANIFEST)
+        manifest, blobs = _parse(raw), {}
     if (manifest["schema"] != "rc050-evidence-v1" or manifest["source_name"] != source
             or not manifest["retention_reference"] or not manifest["captures"]):
         raise ValueError("PHASE2_EVIDENCE_CONTRACT_MISMATCH")
     if mode == "formal" and (manifest.get("mode") == "synthetic" or manifest.get("synthetic") is True):
         raise ValueError("PHASE2_SYNTHETIC_EVIDENCE_NOT_FORMAL")
     hosts = {h for key, row in qualified.items() if key[2] == source for h in row["hosts"]}
+    if len(manifest["captures"]) > upstream.MAX_CAPTURES:
+        raise ValueError("PHASE2_CAPTURE_COUNT_EXCEEDED")
     captures = {}
+    total_size = 0
+    observed = set()
     for item in manifest["captures"]:
         sha = item["sha256"]
         if (item["file"] != f"raw/{sha}" or item["source_name"] != source
@@ -65,7 +77,17 @@ def _evidence(path, expected, *, source, qualified, mode, now):
                 raise ValueError("PHASE2_FORMAL_SOURCE_OR_CAPTURE_METHOD_UNQUALIFIED")
         elif method != "synthetic":
             raise ValueError("PHASE2_SMOKE_REQUIRES_EXPLICIT_SYNTHETIC_CAPTURE")
-        content = _read_pinned(checked_child(path.parent, "raw", sha), sha)
+        observation = (item["source_url"], base.clock(item["collected_at"]))
+        if observation in observed:
+            raise ValueError("PHASE2_CAPTURE_TIME_AMBIGUOUS")
+        observed.add(observation)
+        content = blobs.get(sha)
+        if content is None:
+            content = _read_pinned(checked_child(path.parent, "raw", sha), sha, limit=upstream.MAX_RAW)
+            blobs[sha] = content
+            total_size += len(content)
+        if total_size > upstream.MAX_RECEIPT_BYTES:
+            raise ValueError("PHASE2_TRANSFER_FILE_TOO_LARGE")
         if type(item["size_bytes"]) is not int or len(content) != item["size_bytes"]:
             raise ValueError("PHASE2_CAPTURE_SIZE_MISMATCH")
         captures[_capture_key(item)] = content
@@ -73,7 +95,7 @@ def _evidence(path, expected, *, source, qualified, mode, now):
 
 
 def _bundle(path, expected, evidence, *, role, qualified, mode):
-    raw = _read_pinned(path, expected)
+    raw = _read_pinned(path, expected, limit=upstream.MAX_MANIFEST)
     bundle = _parse(raw)
     kind = ROLES[role]
     if (bundle["schema"], bundle["mode"], bundle["kind"]) != ("rc050-local-v1", mode, kind):
@@ -85,7 +107,7 @@ def _bundle(path, expected, evidence, *, role, qualified, mode):
         # Normalized bundle bytes must be the same response, not a resummarization.
         if key not in evidence or sha in sources:
             raise ValueError("PHASE2_NORMALIZED_ARTIFACT_NOT_LINKED")
-        if _read_pinned(checked_child(path.parent, item["file"]), sha) != evidence[key]:
+        if _read_pinned(checked_child(path.parent, item["file"]), sha, limit=upstream.MAX_RAW) != evidence[key]:
             raise ValueError("PHASE2_NORMALIZED_RAW_MISMATCH")
         sources[sha] = {**item, "collected_at": key[2]}
     table = bundle["table"]

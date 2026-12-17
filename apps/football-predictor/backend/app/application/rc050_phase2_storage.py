@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from app.application import rc050_config, rc050_inputs, rc050_model
+from app.application import rc050_config, rc050_inputs, rc050_model, rc050_source_evidence
 from app.application.rc050_inputs import canonical, clock, digest, iso
 
 APP = Path(__file__).resolve().parents[3]
@@ -160,9 +160,8 @@ def runtime_manifest():
         *[APP / f"backend/app/domain/{name}.py" for name in ("htft", "markets", "poisson", "strength")],
         APP / "backend/app/application/predict.py",
     ]
-    evidence_adapter = APP / "backend/app/application/rc050_source_evidence.py"
-    if evidence_adapter.is_file():
-        paths.append(evidence_adapter)
+    paths += [APP / "backend/app/application" / f"{name}.py" for name in
+              ("rc050_source_evidence", "rc050_jleague_cards", "rc050_source_bridge")]
     files = {p.relative_to(APP).as_posix(): digest(p.read_bytes()) for p in paths}
     if REGISTRY.is_file():
         files["configs/sources/v050-rc-sources.v1.json"] = digest(REGISTRY.read_bytes())
@@ -208,6 +207,9 @@ def authorize(path, task, now):
         raise ValueError("PHASE2_RUNTIME_HASH_CHANGED")
     if digest(REGISTRY.read_bytes()) != reg["source_registry_sha256"]:
         raise ValueError("PHASE2_SOURCE_REGISTRY_HASH_CHANGED")
+    catalogue = rc050_source_evidence.load_registry(REGISTRY)
+    candidates = {(r["country"], r["league_id"], r["source_name"]):
+                  rc050_source_evidence.official_host(r["official_url"]) for r in catalogue["candidates"]}
     root, landing, trust = (_absolute(reg["storage"][k]) for k in ("root", "landing_root", "trust_root"))
     if not _disjoint(root, landing, trust, APP):
         raise ValueError("PHASE2_STORAGE_LANDING_TRUST_MUST_BE_DISJOINT")
@@ -228,6 +230,12 @@ def authorize(path, task, now):
                 or not row.get("hosts") or any(not re.fullmatch(r"[a-z0-9.-]+", h) for h in row["hosts"])
                 or any(old[:2] == key[:2] for old in qualified)):
             raise ValueError("PHASE2_INVALID_QUALIFIED_SOURCE_MAPPING")
+        if key[2] == catalogue["windows_local_channel"]["source_name"]:
+            official = catalogue["windows_local_channel"]["official_host"]
+            if any(host != official and not host.endswith("." + official) for host in row["hosts"]):
+                raise ValueError("PHASE2_WINDOWS_HOST_OUTSIDE_REGISTERED_CHANNEL")
+        elif key not in candidates or candidates[key] not in row["hosts"]:
+            raise ValueError("PHASE2_QUALIFICATION_NOT_BOUND_TO_SOURCE_CATALOGUE")
         qualified[key] = row
     if len(qualified) < 8:
         raise ValueError("PHASE2_EIGHT_QUALIFIED_LEAGUES_REQUIRED")

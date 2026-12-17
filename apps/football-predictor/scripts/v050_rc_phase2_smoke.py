@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from app.application import rc050_phase2 as phase2
 from app.application import rc050_phase2_storage as storage
-from app.application.rc050_inputs import IDENTITY, MATCH_CONTEXT, digest, iso
+from app.application import rc050_source_evidence as upstream
+from app.application.rc050_inputs import IDENTITY, MATCH_CONTEXT, clock, digest, iso
 
 SOURCE = "synthetic_phase2"
 COUNTRY = "SYNTHETIC"
@@ -127,8 +128,57 @@ def smoke(root):
         "final": {key: {"status": v["status"], "observed": v["observed"]} for key, v in final["lines"].items()}}
 
 
+def smoke_source_receipt(root, manifest, expected_sha):
+    """Consume the independent source CLI's complete synthetic receipt in a real intake run."""
+    manifest = manifest.resolve(strict=True)
+    if manifest.parent.name != "evidence" or manifest.parent.parent.parent.name != upstream.JLEAGUE:
+        raise ValueError("USE_SYNTHETIC_SOURCE_CLI_RECEIPT_LAYOUT")
+    verified = upstream.verify(manifest, expected_manifest_sha256=expected_sha, allow_synthetic=True)
+    if any(row["capture_method"] != upstream.SYNTHETIC_METHOD for row in verified.manifest["captures"]):
+        raise ValueError("SOURCE_SMOKE_ONLY_ACCEPTS_SYNTHETIC_CAPTURES")
+    captures = [clock(row["collected_at"]) for row in verified.manifest["captures"]]
+    latest = max(captures) + timedelta(minutes=1)
+    pack = manifest.parent.parent
+    landing = pack.parent.parent
+    run, trust = root / "synthetic-run", root / "synthetic-trusted-sideband"
+    run.mkdir()
+    trust.mkdir()
+    storage.init_storage(run, mode="synthetic", storage_id="source-cli-demo")
+    qualified = {("SYNTHETIC", "test", upstream.JLEAGUE): {"status": "synthetic_only", "hosts": []}}
+    lock = phase2.anchor(run, qualified=qualified, mode="synthetic", authorization="synthetic-cli-only",
+                         runtime=storage.runtime_manifest(), now=min(captures) - timedelta(days=1))
+    # This sideband is only a smoke adapter; formal transfer approvals must
+    # independently pin each normalized bundle as well as the raw manifest.
+    bundles = {role: digest((pack / role / "manifest.json").read_bytes())
+               for role in ("fixtures", "history", "results")}
+    receipt = {"schema": "rc050-phase2-transfer-v1", "receipt_id": pack.name,
+               "source_name": upstream.JLEAGUE, "evidence_manifest_sha256": expected_sha, "bundles": bundles}
+    storage.put_json(trust / f"{pack.name}.json", receipt)
+    transfer = phase2.sync(run, landing, trust, lock=lock, qualified=qualified, now=latest)
+    inputs = phase2.fixtures(run)
+    assert inputs["fixtures"] == 1 and inputs["history"] == 1 and inputs["rejected"] == 0
+    prediction = phase2.predict(run, lock, lambda: latest)
+    assert prediction["counts"] == {"missed_no_backfill": 1}
+    phase2.results(run, lock, lambda: latest, qualified)
+    actual = storage.load_json(run / "settlements/batches" / f"{pack.name}.json")
+    assert not actual["actuals"] and actual["rejected"][0]["reason"] == "NO_FROZEN_PREDICTION"
+    report = phase2.evaluate(run, lock, qualified)
+    assert all(line["status"] == "COLLECTING" for line in report["lines"].values())
+    return {"mode": "SYNTHETIC SOURCE CLI ONLY", "manifest_sha256": expected_sha,
+            "transfer": transfer, "normalized_inputs": inputs, "prediction": prediction,
+            "target_result_status": actual["rejected"][0]["reason"],
+            "formal_sample_count": report["formal_sample_count"]}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument("--source-manifest", type=Path, help="independent source CLI's synthetic manifest")
+    parser.add_argument("--expected-manifest-sha256")
+    args = parser.parse_args()
+    if bool(args.source_manifest) != bool(args.expected_manifest_sha256):
+        parser.error("--source-manifest and --expected-manifest-sha256 must be supplied together")
     with tempfile.TemporaryDirectory(prefix="rc050-phase2-synthetic-") as directory:
-        print(storage.json_bytes(smoke(Path(directory))).decode())
+        root = Path(directory)
+        outcome = (smoke_source_receipt(root, args.source_manifest, args.expected_manifest_sha256)
+                   if args.source_manifest else smoke(root))
+        print(storage.json_bytes(outcome).decode())

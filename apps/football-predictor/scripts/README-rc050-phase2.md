@@ -35,6 +35,13 @@ It has `schema: "rc050-phase2-transfer-v1"`, `source_name`, `receipt_id`,
   timestamp into `completed_at`. Keep legitimate corrections as new
   publications/receipts, not edits to past files.
 
+The source producer's `verify --linked` describes its complete-label
+export. Phase 2 calls the source module's raw evidence verifier for J.League
+and Windows Sporttery, then validates each normalized role independently.
+Trustworthy FT without target HT can enter H/D/A, score, and totals; it is
+never eligible for HTFT. FT with no trustworthy actual full-time timestamp
+enters none of the four lines.
+
 `sync` imports these local handoffs and retains source bytes and their
 manifests. It does not upload a prediction/settlement database or traverse a
 website. `fixtures` promotes fixture/history inputs; `predict` reads only
@@ -124,3 +131,22 @@ task launch or network):
 PYTHONPATH=backend python3 scripts/v050_rc_phase2_smoke.py
 PYTHONPATH=backend python3 -m pytest -q
 ```
+
+The source CLI can generate a separate, explicitly synthetic receipt:
+
+```sh
+export PYTHONPATH=backend
+scratch=$(mktemp -d)
+capture=$(python3 scripts/v050_rc_sources.py smoke --inbox "$scratch")
+expected=$(printf '%s\n' "$capture" | python3 -c 'import json,sys; print(json.load(sys.stdin)["manifest_sha256"])')
+python3 scripts/v050_rc_phase2_smoke.py \
+  --source-manifest "$scratch/jleague_data_site/synthetic-source-smoke/evidence/manifest.json" \
+  --expected-manifest-sha256 "$expected"
+```
+
+This second smoke uses the same sync, fixture and settlement stages. The
+producer's combined synthetic receipt already contains a settled result
+when received; its past fixture is correctly refused a retroactive
+forecast. This test harness supplies a synthetic sideband only. It never
+grants formal authorization; on a formal host neither capture bytes nor
+normalized bundle hashes are self-authorized.
