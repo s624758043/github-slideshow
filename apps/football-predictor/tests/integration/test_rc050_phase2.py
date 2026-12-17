@@ -182,10 +182,11 @@ def test_forecast_does_not_read_settlement_state_or_invent_postkick_ht(tmp_path,
     assert counts == {"frozen": 1, "missed_no_backfill": 1}
     pred = phase2._forecasts(run, lock)
     only = next(iter(pred.values()))
-    assert only["features"]["coverage"]["historical_ht_raw_count"] == 29
-    assert only["features"]["htft"] is None
+    assert set(only["features"]) == phase2.ORDINARY_FEATURES
+    assert "htft" not in only["features"]
     snapshot = storage.load_json(run / "ledger/snapshots" / f"{only['snapshot_sha256']}.json")
     assert only["key"] not in {row["key"] for row in snapshot["history"]}
+    assert all("ht_home" not in row and "ht_away" not in row for row in snapshot["history"])
     post = issue + timedelta(hours=6)
     stage(landing, trust, "official-label-shaped-synthetic", post,
           results=[result(one, (2, 1), (1, 0)) for one in targets])
@@ -194,7 +195,8 @@ def test_forecast_does_not_read_settlement_state_or_invent_postkick_ht(tmp_path,
     assert phase2._forecasts(run, lock) == pred
     out = phase2.evaluate(run, lock, qualified)
     assert out["lines"]["hda"]["observed"]["matches"] == 1
-    assert out["lines"]["htft"]["observed"]["matches"] == 0
+    assert "htft" not in out["lines"]
+    assert set(out["lines"]) == set(phase2.ORDINARY_LINES)
     assert all("metrics" not in line for line in out["lines"].values())
 
 
@@ -231,9 +233,9 @@ def test_first_crossing_transaction_recovers_on_failed_leaf_seal(tmp_path, monke
         assert db.execute("SELECT COUNT(*) FROM line_seals").fetchone()[0] == 0
     phase2.results(run, lock, lambda: after, qualified)
     before = phase2.evaluate(run, lock, qualified)
-    assert before["lines"]["htft"]["status"] == "COLLECTING"
+    assert "htft" not in before["lines"]
     assert {line: x["status"] for line, x in before["lines"].items()} == {
-        "hda": "EVALUATED", "score": "EVALUATED", "totals": "EVALUATED", "htft": "COLLECTING"
+        "hda": "EVALUATED", "score": "EVALUATED", "totals": "EVALUATED"
     }, {line: x.get("exclusions") for line, x in before["lines"].items()}
     after += timedelta(days=1)
     expanded = {**qualified, ("SYNTHETIC", "L2", "synthetic_phase2"): {"status": "synthetic_only", "hosts": []}}
@@ -245,8 +247,10 @@ def test_first_crossing_transaction_recovers_on_failed_leaf_seal(tmp_path, monke
     phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=after)
     phase2.results(run, lock, lambda: after, qualified)
     final = phase2.evaluate(run, lock, qualified)
-    assert final["lines"]["htft"]["status"] == "EVALUATED"
+    assert "htft" not in final["lines"]
     assert all(final["lines"][line] == before["lines"][line] for line in ("hda", "score", "totals"))
+    with storage.state(run) as db, pytest.raises(sqlite3.IntegrityError):
+        db.execute("INSERT INTO line_seals VALUES('htft','{}')")
     assert final["formal_sample_count"] == 0
     with storage.state(run) as db, pytest.raises(sqlite3.IntegrityError, match="immutable"):
         db.execute("UPDATE line_seals SET body='{}'")

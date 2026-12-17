@@ -107,17 +107,18 @@ def smoke(root):
 
     middle = phase2.evaluate(run, lock, qualified)
     assert {name: line["status"] for name, line in middle["lines"].items()} == {
-        "hda": "EVALUATED", "htft": "COLLECTING", "score": "COLLECTING", "totals": "EVALUATED"}
+        "hda": "EVALUATED", "score": "COLLECTING", "totals": "EVALUATED"}
+    assert "htft" not in middle["lines"]
     assert middle["lines"]["score"]["observed"]["matches"] == 497
-    assert middle["lines"]["htft"]["observed"]["matches"] == 0
-    assert "metrics" not in middle["lines"]["htft"]
     late = post + timedelta(days=1)
     stage(landing, trust, "stage3-label-versions", late, results=[
         result(f, (2, 1), (1, 0), known_at=late - timedelta(minutes=5)) for f in all_targets[:304]
     ])
     before_idx = {p.name: digest(p.read_bytes()) for p in (run / "predictions/index").glob("*.json")}
     phase2.sync(run, landing, trust, qualified=qualified, lock=lock, now=late)
-    assert phase2.results(run, lock, lambda: late, qualified)["counts"]["sealed_htft"] == 1
+    late_counts = phase2.results(run, lock, lambda: late, qualified)["counts"]
+    assert late_counts.get("sealed_score") == 1
+    assert "sealed_htft" not in late_counts
     final = phase2.evaluate(run, lock, qualified)
     assert final["lines"]["hda"] == middle["lines"]["hda"]
     assert final["lines"]["totals"] == middle["lines"]["totals"]

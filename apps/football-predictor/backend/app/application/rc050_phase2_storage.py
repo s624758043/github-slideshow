@@ -20,7 +20,8 @@ POLICY = APP / "configs/protocols/v050-rc-phase2.v1.json"
 REGISTRY = APP / "configs/sources/v050-rc-sources.v1.json"
 TASKS = ("fixtures", "predict", "results", "quality", "evaluate", "sync")
 DIRS = ("raw_sources", "fixtures", "predictions", "settlements", "evaluations", "ledger", "manifests")
-STATE_ID = 0x52433230
+STATE_ID = 0x52433330
+STORAGE_SCHEMA = "rc050-phase3-storage-v1"
 TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 SID = re.compile(r"S-\d+(?:-\d+){2,15}\Z", re.I)
 SHA = re.compile(r"[a-f0-9]{64}\Z")
@@ -97,7 +98,7 @@ def init_storage(root, *, mode, storage_id):
         raise ValueError("PHASE2_STORAGE_MUST_BE_EMPTY_AND_DEDICATED")
     for dirname in DIRS:
         (root / dirname).mkdir()
-    marker = {"schema": "rc050-phase2-storage-v1", "storage_id": storage_id,
+    marker = {"schema": STORAGE_SCHEMA, "storage_id": storage_id,
               "mode": mode, "root": str(root)}
     put_json(root / "manifests/storage.json", marker)
     with state(root, initialize=True):
@@ -117,8 +118,8 @@ def state(root, *, initialize=False, readonly=False):
             db.execute(f"PRAGMA application_id={STATE_ID}")
             for table, definition in {
                 "batches": "seq INTEGER PRIMARY KEY, receipt TEXT UNIQUE NOT NULL, body TEXT NOT NULL",
-                "line_seals": "line TEXT PRIMARY KEY, body TEXT NOT NULL",
-                "reports": "line TEXT PRIMARY KEY, body TEXT NOT NULL",
+                "line_seals": "line TEXT PRIMARY KEY CHECK(line IN ('hda','score','totals')), body TEXT NOT NULL",
+                "reports": "line TEXT PRIMARY KEY CHECK(line IN ('hda','score','totals')), body TEXT NOT NULL",
             }.items():
                 db.execute(f"CREATE TABLE {table} ({definition})")
                 for action in ("UPDATE", "DELETE"):
@@ -126,7 +127,7 @@ def state(root, *, initialize=False, readonly=False):
                                "BEGIN SELECT RAISE(ABORT,'immutable Phase2'); END")
             db.commit()
         if db.execute("PRAGMA application_id").fetchone()[0] != STATE_ID:
-            raise ValueError("NOT_PHASE2_STATE")
+            raise ValueError("NOT_PHASE3_STATE_NO_MIGRATION")
         db.execute("PRAGMA recursive_triggers=ON")
         yield db
     finally:
@@ -189,12 +190,16 @@ def runtime_manifest():
     paths = [
         POLICY, APP / "scripts/v050_rc_phase2.py",
         *sorted((APP / "backend/app/application").glob("rc050_phase2*.py")),
+        *sorted((APP / "backend/app/application").glob("rc050_htft*.py")),
         Path(rc050_inputs.__file__), Path(rc050_model.__file__), Path(rc050_config.__file__),
         *[APP / f"backend/app/domain/{name}.py" for name in ("htft", "markets", "poisson", "strength")],
         APP / "backend/app/application/predict.py",
     ]
     paths += [APP / "backend/app/application" / f"{name}.py" for name in
               ("rc050_source_evidence", "rc050_jleague_cards", "rc050_source_bridge")]
+    private_runner = APP / "scripts/v050_rc_htft_private.py"
+    if private_runner.is_file():
+        paths.append(private_runner)
     files = {p.relative_to(APP).as_posix(): digest(p.read_bytes()) for p in paths}
     if REGISTRY.is_file():
         files["configs/sources/v050-rc-sources.v1.json"] = digest(REGISTRY.read_bytes())
@@ -253,7 +258,7 @@ def authorize(path, task, now, *, windows_capture=False):
     marker_path = checked_child(root, "manifests", "storage.json")
     marker = load_json(marker_path)
     if (digest(marker_path.read_bytes()) != reg["storage"]["marker_sha256"]
-            or marker != {"schema": "rc050-phase2-storage-v1", "storage_id": marker.get("storage_id"),
+            or marker != {"schema": STORAGE_SCHEMA, "storage_id": marker.get("storage_id"),
                           "mode": "formal", "root": str(root)}):
         raise ValueError("PHASE2_STORAGE_REGISTRATION_MISMATCH")
     if any(not checked_child(root, dirname).is_dir() for dirname in DIRS):

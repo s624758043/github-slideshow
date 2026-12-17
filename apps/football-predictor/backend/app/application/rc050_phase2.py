@@ -1,4 +1,4 @@
-"""Independent Phase 2 task stages; Phase 1's ledger and runner stay untouched."""
+"""Ordinary RC task stages. The Phase 3 private lane is not imported here."""
 
 import json
 from collections import defaultdict
@@ -16,6 +16,31 @@ from app.application.rc050_phase2_storage import (
 from app.application.predict import DEFAULT_PARAMS
 from app.domain.markets import total_goals_probs
 from app.domain.poisson import build_dixon_coles_matrix
+
+ORDINARY_LINES = ("hda", "score", "totals")
+ORDINARY_FEATURES = {
+    "elo", "dc", "lambdas", "total_intervals", "prediction_failure_reason", "score", "totals", "poisson",
+}
+_PRIVATE_KEYS = {"single_alpha", "dual_alpha", "independent_convolution"}
+_PRIVATE_KEYS.update(a + b for a in "hda" for b in "hda")
+
+
+def _assert_ordinary(value):
+    """Refuse mixed or legacy objects instead of letting them reach public/cached outputs."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            lowered = key.lower()
+            if (lowered in _PRIVATE_KEYS or lowered.startswith(("htft", "private_", "nine_grid"))
+                    or lowered.endswith("_htft")):
+                raise ValueError("PHASE3_PRIVATE_FIELD_IN_ORDINARY_DATA")
+            _assert_ordinary(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            _assert_ordinary(child)
+
+
+def _ft_history(history):
+    return [{k: v for k, v in row.items() if not k.startswith("ht_")} for row in history]
 
 
 def load_policy():
@@ -37,10 +62,12 @@ def load_policy():
 
 
 def anchor(root, *, mode, authorization, runtime, now, qualified):
+    with state(root, readonly=True):  # Reject old ledgers before any registration write.
+        pass
     dest = checked_child(root, "manifests", "protocol.json")
     policy = load_policy()
     fingerprint = {
-        "mode": mode, "runtime": runtime, "policy": policy,
+        "mode": mode, "runtime": runtime, "policy": policy, "storage_generation": "rc050-phase3",
     }
     if not dest.exists():
         zone = ZoneInfo(policy["timezone"])
@@ -131,14 +158,15 @@ def _latest_fixtures(rows, cutoff):
             yield key, exemplar
 
 
-def _forecast(fixture, admitted, arms, htft_policy):
-    history = admitted
-    if htft_policy == "disabled":
-        history = [{**row, "ht_home": None, "ht_away": None} for row in admitted]
-    features = rc050_model.calculate(fixture, history, configs=arms)
-    if htft_policy == "disabled":
-        features["coverage"]["coverage_failure_reason"] = "PRIVATE_HTFT_DISABLED_AT_REGISTRATION"
-    features.update(score=None, totals=None)
+def _forecast(fixture, admitted, arms):
+    # Keep the frozen math but do not give the ordinary calculator any HT labels.
+    # With no valid half-time rows it does not enter the nine-grid computation.
+    model = rc050_model.calculate(
+        fixture, [{**row, "ht_home": None, "ht_away": None} for row in admitted], configs=arms
+    )
+    features = {key: model[key] for key in ("elo", "dc", "lambdas", "total_intervals",
+                                           "prediction_failure_reason")}
+    features.update(score=None, totals=None, poisson=None)
     if features["lambdas"] and features["dc"]:
         lambdas = features["lambdas"]
         matrix = build_dixon_coles_matrix(lambdas["home"], lambdas["away"],
@@ -148,6 +176,13 @@ def _forecast(fixture, admitted, arms, htft_policy):
         features["score"] = {f"{h}-{a}": float(matrix.full_grid[h, a])
                              for h in range(21) for a in range(21)}
         features["totals"] = total_goals_probs(matrix)
+        # Separately derived diagnostic; never blended into, or scored as, the frozen DC/Elo arms.
+        pure = build_dixon_coles_matrix(lambdas["home"], lambdas["away"], rho=0.0,
+                                        max_goals=DEFAULT_PARAMS["max_goals"],
+                                        compute_max=DEFAULT_PARAMS["compute_max"])
+        features["poisson"] = {f"{h}-{a}": float(pure.full_grid[h, a])
+                               for h in range(21) for a in range(21)}
+    _assert_ordinary(features)
     return features
 
 
@@ -193,13 +228,15 @@ def predict(root, lock, now, qualified):
             counts["outside_issue_horizon"] += 1
             continue
         admitted, ambiguous = freeze_history(f, history, cutoff)
-        features = _forecast(f, admitted, arms, lock["policy"]["htft"])
+        history_ft = _ft_history(admitted)
+        features = _forecast(f, history_ft, arms)
         issued = now()
         if not cutoff <= issued < kickoff:
             blocked(key, f, "missed_no_backfill")
             continue
-        snap = {"fixture": f, "history": admitted, "ambiguous": ambiguous, "cutoff": iso(cutoff),
+        snap = {"fixture": f, "history": history_ft, "ambiguous": ambiguous, "cutoff": iso(cutoff),
                 "config_sha256": obj_sha(lock["runtime"])}
+        _assert_ordinary(snap)
         snap_sha = obj_sha(snap)
         put_json(checked_child(root, "ledger", "snapshots", f"{snap_sha}.json"), snap)
         row = {"key": key, "fixture": f, "features": features, "mode": lock["mode"], "cutoff": iso(cutoff),
@@ -207,7 +244,8 @@ def predict(root, lock, now, qualified):
                "source_effective_at": enrollment["effective_at"],
                "source_authorization_sha256": enrollment["authorization_sha256"]}
         row_sha = obj_sha(row)
-        put_json(checked_child(root, "predictions", "private", f"{row_sha}.json"), row)
+        _assert_ordinary(row)
+        put_json(checked_child(root, "predictions", "objects", f"{row_sha}.json"), row)
         if not issued <= now() < kickoff:
             blocked(key, f, "missed_no_backfill")
             continue
@@ -223,10 +261,15 @@ def predict(root, lock, now, qualified):
 
 def _load_forecast(root, path):
     index = load_json(path)
+    if set(index) != {"key", "forecast_sha256"}:
+        raise ValueError("PHASE3_ORDINARY_INDEX_SCHEMA_MISMATCH")
     sha = index["forecast_sha256"]
-    row = load_json(checked_child(root, "predictions", "private", f"{sha}.json"))
+    row = load_json(checked_child(root, "predictions", "objects", f"{sha}.json"))
     if obj_sha(row) != sha or row["key"] != index["key"] or path.stem != obj_sha(row["key"]):
         raise ValueError("PHASE2_FORECAST_INDEX_HASH_CHANGED")
+    if set(row["features"]) != ORDINARY_FEATURES:
+        raise ValueError("PHASE3_ORDINARY_FORECAST_SCHEMA_MISMATCH")
+    _assert_ordinary(row)
     return row
 
 
@@ -258,6 +301,17 @@ def _active_forecasts(root, lock, qualified):
     return active
 
 
+def public_forecast(root, lock, key):
+    """Ordinary reader/export API, with no route or capability to the HTFT root."""
+    path = checked_child(root, "predictions", "index", f"{obj_sha(key)}.json")
+    row = _load_forecast(root, path)
+    if (row["key"] != key or row["mode"] != lock["mode"]
+            or row["protocol_sha256"] != obj_sha(lock)
+            or not clock(row["cutoff"]) <= clock(row["issued_at"]) < clock(row["fixture"]["kickoff_at"])):
+        raise ValueError("PHASE2_FORECAST_INTEGRITY_FAILURE")
+    return row
+
+
 def _latest_actuals(db):
     groups = defaultdict(list)
     for (body,) in db.execute("SELECT body FROM batches ORDER BY seq"):
@@ -284,7 +338,10 @@ def _read_record(db, table, line):
 
 def _materialize_seals(root, db):
     for line, raw in db.execute("SELECT line,body FROM line_seals"):
+        if line not in ORDINARY_LINES:
+            raise ValueError("PHASE3_FORBIDS_LEGACY_SHARED_HTFT_SEAL")
         record = json.loads(raw)
+        _assert_ordinary(record)
         for role, value in record["input_hashes"].items():
             body = record["inputs"][role]
             if obj_sha(body) != value:
@@ -326,9 +383,11 @@ def results(root, lock, now, qualified):
                 rejected.append({"key": row["key"], "reason": reason})
             evidence = {"receipt": key, "bundle_sha256": batch["bundle_sha256"],
                         "actuals": admitted, "rejected": rejected}
+            _assert_ordinary(evidence)
             db.execute("INSERT INTO batches(receipt,body) VALUES(?,?)", (key, canonical(evidence)))
             actuals, conflicts = _latest_actuals(db)
-            for line, gate in lock["policy"]["lines"].items():
+            for line in ORDINARY_LINES:
+                gate = lock["policy"]["lines"][line]
                 if _read_record(db, "line_seals", line):
                     continue
                 keys, counts_line, excluded = metrics.members(line, pred, actuals, qualified)
@@ -343,6 +402,7 @@ def results(root, lock, now, qualified):
                             "protocol_sha256": obj_sha(lock),
                             "input_hashes": {role: obj_sha(body) for role, body in inputs.items()},
                             "inputs": inputs}
+                    _assert_ordinary(seal)
                     db.execute("INSERT INTO line_seals VALUES(?,?)", (line, canonical(seal)))
                     counts[f"sealed_{line}"] += 1
             counts["accepted"] += len(admitted)
@@ -362,19 +422,20 @@ def evaluate(root, lock, qualified):
     with state(root) as db, db:
         db.execute("BEGIN IMMEDIATE")
         preds = None
-        for line, gate in lock["policy"]["lines"].items():
+        for line in ORDINARY_LINES:
+            gate = lock["policy"]["lines"][line]
             seal = _read_record(db, "line_seals", line)
             if not seal:
                 if preds is None:
                     preds = _active_forecasts(root, lock, qualified)
                     actuals, conflicts = _latest_actuals(db)
                 _, counts, excluded = metrics.members(line, preds, actuals, qualified)
-                inactive = line == "htft" and lock["policy"]["htft"] == "disabled"
-                overview[line] = {"status": "DISABLED_BY_PROTOCOL" if inactive else "COLLECTING",
+                overview[line] = {"status": "COLLECTING",
                                   "observed": counts, "minimum": gate,
                                   "exclusions": excluded, "settlement_conflicts": conflicts}
                 continue
             metadata = {k: v for k, v in seal.items() if k != "inputs"}
+            _assert_ordinary(seal)
             seal_sha = obj_sha(metadata)
             cached = _read_record(db, "reports", line)
             if not cached:
@@ -390,6 +451,7 @@ def evaluate(root, lock, qualified):
                 db.execute("INSERT INTO reports VALUES(?,?)", (line, canonical(cached)))
             if cached["seal_sha256"] != seal_sha:
                 raise ValueError("PHASE2_REPORT_SEAL_MISMATCH")
+            _assert_ordinary(cached)
             overview[line] = cached
     # File exports are idempotent and can be repaired on retry after DB commit.
     for line, report in overview.items():
