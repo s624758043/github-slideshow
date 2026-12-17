@@ -1,0 +1,18 @@
+{
+  "schema": "rc050-source-candidates-v1",
+  "required_fields": ["source_match_id", "home_team_id", "away_team_id", "season_id", "kickoff_at", "ht", "ft_90", "completed_at_90", "version_first_seen_at"],
+  "legacy": {"source_name": "jleague_data_site", "status": "legacy_unverified_provenance", "archived_rows": 2307},
+  "candidates": [
+    {"country": "JP", "league_id": "j1", "source_name": "jleague_data_site", "official_url": "https://data.j-league.or.jp/SFMS01/", "status": "blocked", "adapter": "jleague_card_probe"},
+    {"country": "GB-ENG", "league_id": "premier-league", "source_name": "premier_league_match_centre", "official_url": "https://www.premierleague.com/en", "status": "blocked", "adapter": "review_only"},
+    {"country": "ES", "league_id": "laliga", "source_name": "laliga_match_centre", "official_url": "https://www.laliga.com/en-GB", "status": "blocked", "adapter": "review_only"},
+    {"country": "DE", "league_id": "bundesliga", "source_name": "dfl_bundesliga", "official_url": "https://www.bundesliga.com/en/bundesliga", "status": "blocked", "adapter": "review_only"},
+    {"country": "NO", "league_id": "eliteserien", "source_name": "nff_fotballdata", "official_url": "https://www.fotball.no/fotballdata/", "status": "blocked", "adapter": "review_only"},
+    {"country": "GB-SCT", "league_id": "premiership", "source_name": "spfl_match_centre", "official_url": "https://spfl.co.uk/league/premiership/results", "status": "blocked", "adapter": "review_only"},
+    {"country": "AU", "league_id": "a-league-men", "source_name": "a_leagues_match_centre", "official_url": "https://aleagues.com.au/", "status": "blocked", "adapter": "review_only"},
+    {"country": "FR", "league_id": "ligue-1", "source_name": "fff_lfp_match_centre", "official_url": "https://ligue1.com/en", "status": "blocked", "adapter": "review_only"},
+    {"country": "US", "league_id": "mls", "source_name": "mls_match_centre", "official_url": "https://www.mlssoccer.com/", "status": "blocked", "adapter": "review_only"},
+    {"country": "BR", "league_id": "serie-a", "source_name": "cbf_serie_a", "official_url": "https://www.cbf.com.br/futebol-brasileiro/", "status": "blocked", "adapter": "review_only"}
+  ],
+  "windows_local_channel": {"source_name": "sporttery_windows", "official_host": "sporttery.cn", "status": "blocked", "adapter": "windows_local_import_only"}
+}
