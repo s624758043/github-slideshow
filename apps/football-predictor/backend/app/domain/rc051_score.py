@@ -14,6 +14,23 @@ from app.domain.settlement import settle_handicap_three_way
 
 TAIL_EPS = 1e-12
 HARD_CAP = 80
+GRID_START = 8
+GRID_STEP = 4
+LOW_SCORES = ((0, 0), (0, 1), (1, 0), (1, 1))
+# rho=-0.05 makes tau(0,1)=1+lambda_home*rho and tau(1,0)=1+lambda_away*rho.
+# Both stay non-negative only while each lambda is at most -1/rho = 20.
+RHO_BASELINE = -0.05
+
+
+class ScoreStatusError(ValueError):
+    """A score matrix that must not be published as a complete probability."""
+
+    def __init__(self, status: str, *, omitted: float | None, grid_limit: int | None, detail: dict):
+        super().__init__(status)
+        self.status = status
+        self.omitted = omitted
+        self.grid_limit = grid_limit
+        self.detail = detail
 
 
 def poisson_pmf(k: int, lam: float) -> float:
@@ -24,9 +41,63 @@ def poisson_pmf(k: int, lam: float) -> float:
     return exp(-lam) * (lam**k) / factorial(k)
 
 
-def _tau(x: int, y: int, lh: float, la: float, rho: float) -> float:
-    tau = dixon_coles_tau(x, y, lh, la, rho)
-    return 0.0 if tau < 0.0 else tau
+def tau_report(lambda_home: float, lambda_away: float, rho: float) -> dict:
+    """Exact Dixon-Coles factors. Negative values are reported, never clipped."""
+    factors = {
+        f"{x}-{y}": dixon_coles_tau(x, y, lambda_home, lambda_away, rho)
+        for x, y in LOW_SCORES
+    }
+    return {
+        "rho": rho,
+        "lambda_home": lambda_home,
+        "lambda_away": lambda_away,
+        "tau": factors,
+        "non_negative": all(value >= 0.0 for value in factors.values()),
+        "baseline_rho": RHO_BASELINE,
+        "baseline_lambda_max": -1.0 / RHO_BASELINE,
+    }
+
+
+def _require_domain(lambda_home: float, lambda_away: float, rho: float) -> dict:
+    if lambda_home < 0 or lambda_away < 0:
+        raise ValueError("lambda must be non-negative")
+    report = tau_report(lambda_home, lambda_away, rho)
+    if report["non_negative"]:
+        return report
+    negative = {key: value for key, value in report["tau"].items() if value < 0.0}
+    raise ScoreStatusError(
+        "MODEL_OUT_OF_DOMAIN",
+        omitted=None,
+        grid_limit=None,
+        detail={
+            "reason": "NEGATIVE_TAU",
+            "negative_tau": negative,
+            "tau": report["tau"],
+            "rho": rho,
+            "lambda_home": lambda_home,
+            "lambda_away": lambda_away,
+            "published": False,
+        },
+    )
+
+
+def _fill(
+    limit: int, lambda_home: float, lambda_away: float, rho: float, normaliser: float
+) -> tuple[dict[tuple[int, int], float], float]:
+    cells: dict[tuple[int, int], float] = {}
+    covered = 0.0
+    for x in range(limit + 1):
+        px = poisson_pmf(x, lambda_home)
+        for y in range(limit + 1):
+            probability = (
+                dixon_coles_tau(x, y, lambda_home, lambda_away, rho)
+                * px
+                * poisson_pmf(y, lambda_away)
+                / normaliser
+            )
+            cells[(x, y)] = probability
+            covered += probability
+    return cells, covered
 
 
 def score_cells(
@@ -36,42 +107,46 @@ def score_cells(
     rho: float,
     eps: float = TAIL_EPS,
 ) -> tuple[dict[tuple[int, int], float], float, int]:
-    """Return classified cells, omitted-mass upper bound, and the grid limit.
+    """Return classified cells, omitted-mass upper bound, and the actual grid limit.
 
-    Dixon-Coles changes only the four low scores. Their extra mass is the
-    normaliser. Cells outside the grid stay in the omitted bound.
+    The limit is the largest score index present in the matrix. Reaching the
+    hard cap without meeting eps raises ScoreStatusError and publishes nothing.
+    Dixon-Coles mass is not renormalised onto the finite grid.
     """
+    report = _require_domain(lambda_home, lambda_away, rho)
     delta = 0.0
-    for x, y in ((0, 0), (0, 1), (1, 0), (1, 1)):
-        delta += (_tau(x, y, lambda_home, lambda_away, rho) - 1.0) * (
+    for x, y in LOW_SCORES:
+        delta += (report["tau"][f"{x}-{y}"] - 1.0) * (
             poisson_pmf(x, lambda_home) * poisson_pmf(y, lambda_away)
         )
     normaliser = 1.0 + delta
     if normaliser <= 0.0:
-        raise ValueError("INFEASIBLE_SCORE_MASS")
+        raise ScoreStatusError(
+            "MODEL_OUT_OF_DOMAIN",
+            omitted=None,
+            grid_limit=None,
+            detail={"reason": "INFEASIBLE_SCORE_MASS", "normaliser": normaliser, "published": False},
+        )
 
-    limit = 8
-    cells: dict[tuple[int, int], float] = {}
-    omitted = 1.0
-    while limit <= HARD_CAP:
-        cells = {}
-        covered = 0.0
-        for x in range(limit + 1):
-            px = poisson_pmf(x, lambda_home)
-            for y in range(limit + 1):
-                probability = (
-                    _tau(x, y, lambda_home, lambda_away, rho)
-                    * px
-                    * poisson_pmf(y, lambda_away)
-                    / normaliser
-                )
-                cells[(x, y)] = probability
-                covered += probability
+    limit = GRID_START
+    while True:
+        cells, covered = _fill(limit, lambda_home, lambda_away, rho, normaliser)
         omitted = max(0.0, 1.0 - covered)
         if omitted <= eps:
-            break
-        limit += 4
-    return cells, omitted, limit
+            return cells, omitted, limit
+        if limit >= HARD_CAP:
+            raise ScoreStatusError(
+                "INSUFFICIENT_PRECISION",
+                omitted=omitted,
+                grid_limit=limit,
+                detail={
+                    "eps": eps,
+                    "hard_cap": HARD_CAP,
+                    "covered": covered,
+                    "published": False,
+                },
+            )
+        limit += GRID_STEP
 
 
 def outcome_probs(cells: dict[tuple[int, int], float]) -> dict[str, float]:
