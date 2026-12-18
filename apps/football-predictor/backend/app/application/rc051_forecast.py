@@ -17,6 +17,7 @@ from app.application.rc050_inputs import clock
 from app.application.rc050_model import _share
 from app.domain.htft import independent_htft
 from app.domain.rc051_score import (
+    ScoreStatusError,
     handicap_from_cells,
     outcome_probs,
     ranked_scores,
@@ -37,7 +38,7 @@ from app.domain.strength import (
 VERSION = "0.5.1"
 SIGNIFICANT_GAP = 0.15
 KAPPA_GRID = (5, 10, 15, 20)
-REQUIRED_ROW = (
+REQUIRED_FIXTURE = (
     "source_name",
     "competition_id",
     "season_id",
@@ -45,9 +46,8 @@ REQUIRED_ROW = (
     "home_team_id",
     "away_team_id",
     "match_date",
-    "ft_home",
-    "ft_away",
 )
+REQUIRED_ROW = REQUIRED_FIXTURE + ("ft_home", "ft_away")
 
 
 def _direction(probs: dict[str, float]) -> str:
@@ -101,8 +101,8 @@ def comparison_label(poisson, dixon, elo) -> dict:
     }
 
 
-def _require(row: dict) -> None:
-    missing = [field for field in REQUIRED_ROW if row.get(field) in (None, "")]
+def _require(row: dict, fields: tuple[str, ...] = REQUIRED_ROW) -> None:
+    missing = [field for field in fields if row.get(field) in (None, "")]
     if missing:
         raise ValueError("MISSING_" + "_".join(field.upper() for field in missing))
 
@@ -116,7 +116,7 @@ def _before_kick(row: dict, kickoff: str | None) -> bool:
 
 def admit_history(fixture: dict, history: list[dict]) -> tuple[list[dict], dict]:
     """Same competition and source, strictly earlier match day, no invented clocks."""
-    _require(fixture)
+    _require(fixture, REQUIRED_FIXTURE)
     admitted = []
     clocks_missing = False
     for row in history:
@@ -188,10 +188,35 @@ def _team_view(rows, weights, team_id: str, side: str, kappa: float):
     }
 
 
+def _failed_matrix(
+    lambda_home: float, lambda_away: float, rho: float, exc: ScoreStatusError
+) -> dict:
+    return {
+        "status": exc.status,
+        "lambda_home": lambda_home,
+        "lambda_away": lambda_away,
+        "rho": rho,
+        "one_x_two": None,
+        "totals": None,
+        "score_rank": None,
+        "modal_score": None,
+        "probabilities": None,
+        "reason": exc.status,
+        "omitted_probability_bound": exc.omitted,
+        "grid_limit": exc.grid_limit,
+        "low_score_cells": None,
+        "detail": exc.detail,
+    }
+
+
 def _matrix_view(lambda_home: float, lambda_away: float, rho: float, line: float | None) -> dict:
-    cells, omitted, limit = score_cells(lambda_home, lambda_away, rho=rho)
+    try:
+        cells, omitted, limit = score_cells(lambda_home, lambda_away, rho=rho)
+    except ScoreStatusError as exc:
+        return _failed_matrix(lambda_home, lambda_away, rho, exc)
     ranked = ranked_scores(cells)
     view = {
+        "status": "OK",
         "lambda_home": lambda_home,
         "lambda_away": lambda_away,
         "rho": rho,
@@ -199,17 +224,48 @@ def _matrix_view(lambda_home: float, lambda_away: float, rho: float, line: float
         "totals": total_buckets(cells, omitted),
         "score_rank": ranked,
         "modal_score": ranked[0] if ranked else None,
+        "probabilities": None,
+        "reason": None,
         "omitted_probability_bound": omitted,
         "grid_limit": limit,
         "low_score_cells": {
             f"{x}-{y}": cells.get((x, y), 0.0) for x in (0, 1) for y in (0, 1)
         },
     }
+    view["probabilities"] = view["one_x_two"]
     if line is not None:
         handicap = handicap_from_cells(cells, line)
         view["handicap"] = handicap
         view["handicap_mass"] = sum(handicap.values()) + omitted
     return view
+
+
+def prediction_status(poisson: dict | None, dixon: dict | None, elo: dict | None) -> str:
+    """One status for the whole forecast. A failed model never counts as success."""
+    blocks = [poisson or {}, dixon or {}]
+    score_ok = [block.get("one_x_two") is not None and block.get("status", "OK") == "OK" for block in blocks]
+    elo_ok = bool(elo and elo.get("baseline") and not elo.get("reason"))
+    if all(score_ok) and elo_ok:
+        return "SUCCESS"
+    statuses = [block.get("status") or block.get("reason") for block in blocks]
+    if elo and elo.get("reason"):
+        statuses.append(elo["reason"])
+    if any(score_ok) or elo_ok:
+        return "PARTIAL_MODEL_OUTPUT"
+    if any(status == "MODEL_OUT_OF_DOMAIN" for status in statuses) and not any(
+        status == "INSUFFICIENT_PRECISION" for status in statuses
+    ):
+        return "MODEL_OUT_OF_DOMAIN"
+    if any(status == "INSUFFICIENT_PRECISION" for status in statuses):
+        return "INSUFFICIENT_PRECISION"
+    data_reasons = {
+        "LEAGUE_FT_INSUFFICIENT",
+        "TEAM_FT_INSUFFICIENT",
+        "ELO_TEAM_INSUFFICIENT",
+    }
+    if any(status in data_reasons for status in statuses):
+        return "DATA_NOT_READY"
+    return "NO_PREDICTION"
 
 
 def _batch_key(row):
@@ -348,8 +404,8 @@ def forecast_match(fixture: dict, history: list[dict], *, line: float | None = N
 
     ht_rows = [row for row in window if row.get("ht_home") not in (None, "") and row.get("ht_away") not in (None, "")]
     htft = {"probabilities": None, "reason": None}
-    if poisson is None:
-        htft["reason"] = poisson_reason
+    if poisson is None or poisson.get("one_x_two") is None:
+        htft["reason"] = poisson_reason or (None if poisson is None else poisson.get("reason"))
     elif len(ht_rows) < int(DEFAULT_PARAMS["min_ht_samples"]):
         htft["reason"] = "HISTORICAL_HT_INSUFFICIENT" if ht_rows else "HISTORICAL_HT_MISSING"
     else:
@@ -379,12 +435,26 @@ def forecast_match(fixture: dict, history: list[dict], *, line: float | None = N
             "used_for_lambda": experimental == kappa,
         }
 
-    poisson_hda = None if poisson is None else poisson["one_x_two"]
-    dixon_hda = None if dixon is None else dixon["one_x_two"]
+    poisson_out = poisson if poisson is not None else {"probabilities": None, "reason": poisson_reason}
+    dixon_out = dixon if dixon is not None else {"probabilities": None, "reason": dixon_reason}
+    poisson_hda = poisson_out.get("one_x_two")
+    dixon_hda = dixon_out.get("one_x_two")
     elo_hda = None if elo_block["baseline"] is None else elo_block["baseline"]["one_x_two"]
+    compared = comparison_label(poisson_hda, dixon_hda, elo_hda)
+    if elo_block["baseline"] is not None:
+        elo_block["status"] = "OK"
     return {
         "version": VERSION,
+        "model_version": VERSION,
         "promotion": False,
+        "match_id": fixture.get("source_match_id"),
+        "competition_id": fixture["competition_id"],
+        "season_id": fixture["season_id"],
+        "prediction_status": prediction_status(poisson_out, dixon_out, elo_block),
+        "model_direction": compared["directions"],
+        "model_probability_gap": compared["max_probability_gap"],
+        "input_snapshot_hash": None,
+        "prediction_frozen_at": None,
         "fixture": {
             "competition_id": fixture["competition_id"],
             "season_id": fixture["season_id"],
@@ -415,9 +485,9 @@ def forecast_match(fixture: dict, history: list[dict], *, line: float | None = N
             "experimental": False,
         },
         "kappa_sensitivity": kappa_sensitivity,
-        "poisson": poisson if poisson is not None else {"probabilities": None, "reason": poisson_reason},
-        "dixon_coles": dixon if dixon is not None else {"probabilities": None, "reason": dixon_reason},
+        "poisson": poisson_out,
+        "dixon_coles": dixon_out,
         "elo": elo_block,
-        "comparison": comparison_label(poisson_hda, dixon_hda, elo_hda),
+        "comparison": compared,
         "htft": htft,
     }

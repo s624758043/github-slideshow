@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -149,6 +150,8 @@ def create_app(
     *,
     database_url: str = "sqlite:///./football_predictor_m1.db",
     session_factory: Optional[sessionmaker] = None,
+    rc051_enabled: bool | None = None,
+    rc051_store_path: str | None = None,
 ) -> FastAPI:
     if session_factory is None:
         engine = get_engine(database_url)
@@ -590,4 +593,9 @@ def create_app(
     def data_quality(db: Session = Depends(get_db)) -> dict:
         return DataQualityService(db).summarize().as_dict()
 
+    from app.api.rc051_routes import mount_rc051
+
+    if rc051_enabled is None:
+        rc051_enabled = os.environ.get("FP_RC051_ENABLED") == "1"
+    mount_rc051(app, enabled=rc051_enabled, store_path=rc051_store_path or os.environ.get("FP_RC051_STORE"))
     return app
