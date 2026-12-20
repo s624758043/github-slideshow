@@ -1,0 +1,9 @@
+external_match_key,jc_match_no,kickoff_at,home_team_key,away_team_key,home_team_name,away_team_name,league_code,season_name,handicap_line,source_name,source_url,collected_at,data_tier,data_status,fixture_ref,fixture_verify_status
+jc261218_周五001,周五001,2026-12-18T08:40:00Z,Sydney FC,Perth Glory,悉尼FC,珀斯光荣,澳超,2026/27,-1,doc:JC20261218,JC20261218_REPORT.md#周五001,2026-12-18T02:20:00Z,manual,ok,JC20261218_REPORT.md#周五001,VERIFIED_PUBLIC_SLATE
+jc261218_周五002,周五002,2026-12-18T17:00:00Z,Nice,Toulouse,尼斯,图卢兹,法国杯,2026/27,-1,doc:JC20261218,JC20261218_REPORT.md#周五002,2026-12-18T02:20:00Z,manual,ok,JC20261218_REPORT.md#周五002,VERIFIED_PUBLIC_SLATE
+jc261218_周五003,周五003,2026-12-18T17:30:00Z,Nurnberg,Osnabruck,纽伦堡,奥斯纳布吕克,德乙,2026/27,-1,doc:JC20261218,JC20261218_REPORT.md#周五003,2026-12-18T02:20:00Z,manual,ok,JC20261218_REPORT.md#周五003,VERIFIED_PUBLIC_SLATE
+jc261218_周五004,周五004,2026-12-18T17:30:00Z,Frosinone,Lazio,弗洛西诺内,拉齐奥,意甲,2026/27,1,doc:JC20261218,JC20261218_REPORT.md#周五004,2026-12-18T02:20:00Z,manual,ok,JC20261218_REPORT.md#周五004,VERIFIED_PUBLIC_SLATE
+jc261218_周五005,周五005,2026-12-18T19:00:00Z,De Graafschap,Heracles,格拉夫夏普,赫拉克勒斯,荷乙,2026/27,1,doc:JC20261218,JC20261218_REPORT.md#周五005,2026-12-18T02:20:00Z,manual,ok,JC20261218_REPORT.md#周五005,VERIFIED_PUBLIC_SLATE
+jc261218_周五006,周五006,2026-12-18T19:30:00Z,Bayern Munich,Werder Bremen,拜仁慕尼黑,云达不来梅,德甲,2026/27,-1,doc:JC20261218,JC20261218_REPORT.md#周五006,2026-12-18T02:20:00Z,manual,ok,JC20261218_REPORT.md#周五006,VERIFIED_PUBLIC_SLATE
+jc261218_周五007,周五007,2026-12-18T20:00:00Z,West Bromwich Albion,Sheffield United,西布罗姆维奇,谢菲尔德联,英冠,2026/27,-1,doc:JC20261218,JC20261218_REPORT.md#周五007,2026-12-18T02:20:00Z,manual,ok,JC20261218_REPORT.md#周五007,VERIFIED_PUBLIC_SLATE
+jc261218_周五008,周五008,2026-12-19T02:00:00Z,Vancouver Whitecaps,New England Revolution,温哥华白帽,新英格兰革命,美职,2026/27,-1,doc:JC20261218,JC20261218_REPORT.md#周五008,2026-12-18T02:20:00Z,manual,ok,JC20261218_REPORT.md#周五008,VERIFIED_PUBLIC_SLATE

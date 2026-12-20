@@ -1,0 +1,7 @@
+external_match_key,market_type,play_type,selection_key,odds_decimal,handicap_line,source_name,collected_at,data_tier,data_status
+jc261215_周二001,jc_sp,1x2,H,1.96,,转载,2026-12-15T02:03:00Z,manual,ok
+jc261215_周二001,jc_sp,1x2,D,3.56,,转载,2026-12-15T02:03:00Z,manual,ok
+jc261215_周二001,jc_sp,1x2,A,2.87,,转载,2026-12-15T02:03:00Z,manual,ok
+jc261215_周二001,jc_sp,handicap,H,3.77,-1,转载,2026-12-15T02:03:00Z,manual,ok
+jc261215_周二001,jc_sp,handicap,D,3.95,-1,转载,2026-12-15T02:03:00Z,manual,ok
+jc261215_周二001,jc_sp,handicap,A,1.61,-1,转载,2026-12-15T02:03:00Z,manual,ok
