@@ -1,0 +1,8 @@
+external_match_key,jc_match_no,kickoff_at,home_team_key,away_team_key,home_team_name,away_team_name,league_code,season_name,handicap_line,source_name,source_url,collected_at,data_tier,data_status,fixture_ref,fixture_verify_status
+jc261216_周三001,周三001,2026-12-16T10:00:00Z,Gamba Osaka,Kashiwa Reysol,大阪钢巴,柏太阳神,日职,2026,1,doc:JC20261216,JC20261216_REPORT.md#周三001,2026-12-16T02:15:00Z,manual,ok,JC20261216_REPORT.md#周三001,VERIFIED_PUBLIC_SLATE
+jc261216_周三002,周三002,2026-12-16T10:00:00Z,Kashima Antlers,Machida Zelvia,鹿岛鹿角,町田泽维亚,日职,2026,-1,doc:JC20261216,JC20261216_REPORT.md#周三002,2026-12-16T02:15:00Z,manual,ok,JC20261216_REPORT.md#周三002,VERIFIED_PUBLIC_SLATE
+jc261216_周三003,周三003,2026-12-16T16:00:00Z,Paris Saint-Germain,Mamelodi Sundowns,巴黎圣日耳曼,马姆洛迪日落,洲际杯,2026,,doc:JC20261216,JC20261216_REPORT.md#周三003,2026-12-16T02:15:00Z,manual,ok,JC20261216_REPORT.md#周三003,VERIFIED_PUBLIC_SLATE
+jc261216_周三004,周三004,2026-12-16T19:30:00Z,Crystal Palace,Sunderland,水晶宫,桑德兰,英联赛杯,2026/27,-1,doc:JC20261216,JC20261216_REPORT.md#周三004,2026-12-16T02:15:00Z,manual,ok,JC20261216_REPORT.md#周三004,VERIFIED_PUBLIC_SLATE
+jc261216_周三005,周三005,2026-12-16T20:00:00Z,Liverpool,Bournemouth,利物浦,伯恩茅斯,英联赛杯,2026/27,-1,doc:JC20261216,JC20261216_REPORT.md#周三005,2026-12-16T02:15:00Z,manual,ok,JC20261216_REPORT.md#周三005,VERIFIED_PUBLIC_SLATE
+jc261216_周三006,周三006,2026-12-16T20:00:00Z,Napoli,Fiorentina,那不勒斯,佛罗伦萨,意大利杯,2026/27,-1,doc:JC20261216,JC20261216_REPORT.md#周三006,2026-12-16T02:15:00Z,manual,ok,JC20261216_REPORT.md#周三006,VERIFIED_PUBLIC_SLATE
+jc261216_周三007,周三007,2026-12-16T20:00:00Z,PSV Eindhoven,Vitesse,PSV埃因霍温,维迪斯,荷兰杯,2026/27,,doc:JC20261216,JC20261216_REPORT.md#周三007,2026-12-16T02:15:00Z,manual,ok,JC20261216_REPORT.md#周三007,VERIFIED_PUBLIC_SLATE
