@@ -1,0 +1,16 @@
+external_match_key,ht_home_goals,ht_away_goals,ft_home_goals,ft_away_goals,source_name,source_url,collected_at,data_tier,data_status
+jc261220_周日001,0,0,1,1,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日002,1,0,3,0,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日003,1,0,1,3,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日004,1,1,3,2,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日005,2,1,2,2,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日006,0,2,2,2,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日007,1,0,2,1,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日008,1,1,1,2,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日009,1,0,1,0,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日010,1,0,2,1,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日011,0,1,0,2,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日012,2,1,3,2,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日013,0,3,1,5,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日014,1,0,2,1,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok
+jc261220_周日015,1,2,2,2,settlement_append_90min,docs/JC20261220_SETTLEMENT.md,2026-12-21T02:25:00+00:00,manual,ok

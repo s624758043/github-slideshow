@@ -1,0 +1,2 @@
+external_match_key,jc_match_no,kickoff_at,home_team_key,away_team_key,home_team_name,away_team_name,league_code,season_name,handicap_line,source_name,source_url,collected_at,data_tier,data_status,fixture_ref,fixture_verify_status
+jc261215_周二001,周二001,2026-12-15T08:30:00Z,Adelaide United,Brisbane Roar,阿德莱德联,布里斯班狮吼,澳超,2026/27,-1,doc:JC20261215,JC20261215_REPORT.md#周二001,2026-12-15T02:10:00Z,manual,ok,JC20261215_REPORT.md#周二001,VERIFIED_SCREENSHOT

@@ -1,0 +1,182 @@
+{
+  "slate_id": "jc_261221",
+  "plan_version": "JC261221-POISSON-DC-0.4.4",
+  "model_version": "poisson-dc-0.4.4",
+  "source": "JC20261221_REPORT.md",
+  "collected_at": "2026-12-21T02:30:00Z",
+  "note": "生产模型 poisson-dc-0.4.4（k=10，ρ=-0.05，T=1，ε=0.093，match_half_life=47.41，按比赛日三季衰减）。本 cron 未挂载生产主表，无法现场按门槛出 λ。不回填公开历史，转载价只在 sp_reference，不进 λ、不选方向。不改生产参数，不改已发周一至周日预测。",
+  "matches": [
+    {
+      "jc_match_no": "周一001",
+      "home_team": "麦克阿瑟",
+      "away_team": "中央海岸水手",
+      "league": "澳超",
+      "kickoff_at": "2026-12-21T08:00:00Z",
+      "kickoff_beijing": "12-21 16:00",
+      "probability_status": "NO_PROBABILITY",
+      "probability_reason": "澳超同 competition 样本需现场用生产主表核验联赛≥30、每队≥3；本 cron 未挂载 matches_master.csv，无法计算生产 λ。不回填公开历史，转载价不进 λ、不选方向。",
+      "model_sources": {},
+      "total_goals": {},
+      "correct_score_poisson": {},
+      "published": {},
+      "htft_status": "NO_PROBABILITY",
+      "htft_reason": "整场无生产概率，半全场同样没有概率",
+      "htft": {},
+      "handicap_line": null,
+      "handicap": {},
+      "sp_reference": {
+        "1x2": {
+          "H": 1.6,
+          "D": 3.78,
+          "A": 4.0
+        },
+        "odds_role": "转载对照",
+        "odds_source": "竞彩雷达/懂球帝/澳客公开页",
+        "collected_at": "2026-12-21T02:20:00Z",
+        "handicap": {
+          "line": -1,
+          "H": 2.81,
+          "D": 3.5,
+          "A": 2.01
+        }
+      }
+    },
+    {
+      "jc_match_no": "周一002",
+      "home_team": "里奥阿维",
+      "away_team": "本菲卡",
+      "league": "葡超",
+      "kickoff_at": "2026-12-21T18:45:00Z",
+      "kickoff_beijing": "12-22 02:45",
+      "probability_status": "NO_PROBABILITY",
+      "probability_reason": "葡超同 competition 样本需现场用生产主表核验联赛≥30、每队≥3；本 cron 未挂载 matches_master.csv，无法计算生产 λ。本场胜平负转载页亦未开售。不回填公开历史，转载价不进 λ、不选方向。",
+      "model_sources": {},
+      "total_goals": {},
+      "correct_score_poisson": {},
+      "published": {},
+      "htft_status": "NO_PROBABILITY",
+      "htft_reason": "整场无生产概率，半全场同样没有概率",
+      "htft": {},
+      "handicap_line": null,
+      "handicap": {},
+      "sp_reference": {
+        "1x2": null,
+        "handicap": {
+          "line": 2,
+          "H": 2.8,
+          "D": 4.24,
+          "A": 1.83
+        },
+        "odds_role": "转载对照",
+        "odds_source": "竞彩雷达/懂球帝/澳客公开页（胜平负未开售）",
+        "collected_at": "2026-12-21T02:20:00Z",
+        "note": "胜平负尚未开售；让球转载价仅对照，不进 λ、不选方向"
+      }
+    },
+    {
+      "jc_match_no": "周一003",
+      "home_team": "切尔西",
+      "away_team": "阿斯顿维拉",
+      "league": "英超",
+      "kickoff_at": "2026-12-21T20:00:00Z",
+      "kickoff_beijing": "12-22 04:00",
+      "probability_status": "NO_PROBABILITY",
+      "probability_reason": "英超同 competition 样本需现场用生产主表核验联赛≥30、每队≥3；本 cron 未挂载 matches_master.csv，无法计算生产 λ。不回填公开历史，转载价不进 λ、不选方向。",
+      "model_sources": {},
+      "total_goals": {},
+      "correct_score_poisson": {},
+      "published": {},
+      "htft_status": "NO_PROBABILITY",
+      "htft_reason": "整场无生产概率，半全场同样没有概率",
+      "htft": {},
+      "handicap_line": null,
+      "handicap": {},
+      "sp_reference": {
+        "1x2": {
+          "H": 1.84,
+          "D": 3.6,
+          "A": 3.15
+        },
+        "odds_role": "转载对照",
+        "odds_source": "竞彩雷达/懂球帝/澳客公开页",
+        "collected_at": "2026-12-21T02:20:00Z",
+        "handicap": {
+          "line": -1,
+          "H": 3.35,
+          "D": 3.85,
+          "A": 1.72
+        }
+      }
+    },
+    {
+      "jc_match_no": "周一004",
+      "home_team": "毕尔巴鄂竞技",
+      "away_team": "皇家贝蒂斯",
+      "league": "西甲",
+      "kickoff_at": "2026-12-21T20:00:00Z",
+      "kickoff_beijing": "12-22 04:00",
+      "probability_status": "NO_PROBABILITY",
+      "probability_reason": "西甲同 competition 样本需现场用生产主表核验联赛≥30、每队≥3；本 cron 未挂载 matches_master.csv，无法计算生产 λ。不回填公开历史，转载价不进 λ、不选方向。",
+      "model_sources": {},
+      "total_goals": {},
+      "correct_score_poisson": {},
+      "published": {},
+      "htft_status": "NO_PROBABILITY",
+      "htft_reason": "整场无生产概率，半全场同样没有概率",
+      "htft": {},
+      "handicap_line": null,
+      "handicap": {},
+      "sp_reference": {
+        "1x2": {
+          "H": 1.87,
+          "D": 3.3,
+          "A": 3.32
+        },
+        "odds_role": "转载对照",
+        "odds_source": "竞彩雷达/懂球帝/澳客公开页",
+        "collected_at": "2026-12-21T02:20:00Z",
+        "handicap": {
+          "line": -1,
+          "H": 3.65,
+          "D": 3.61,
+          "A": 1.7
+        }
+      }
+    },
+    {
+      "jc_match_no": "周一005",
+      "home_team": "法马利康",
+      "away_team": "波尔图",
+      "league": "葡超",
+      "kickoff_at": "2026-12-21T20:45:00Z",
+      "kickoff_beijing": "12-22 04:45",
+      "probability_status": "NO_PROBABILITY",
+      "probability_reason": "葡超同 competition 样本需现场用生产主表核验联赛≥30、每队≥3；本 cron 未挂载 matches_master.csv，无法计算生产 λ。不回填公开历史，转载价不进 λ、不选方向。",
+      "model_sources": {},
+      "total_goals": {},
+      "correct_score_poisson": {},
+      "published": {},
+      "htft_status": "NO_PROBABILITY",
+      "htft_reason": "整场无生产概率，半全场同样没有概率",
+      "htft": {},
+      "handicap_line": null,
+      "handicap": {},
+      "sp_reference": {
+        "1x2": {
+          "H": 7.3,
+          "D": 4.4,
+          "A": 1.29
+        },
+        "odds_role": "转载对照",
+        "odds_source": "竞彩雷达/懂球帝/澳客公开页",
+        "collected_at": "2026-12-21T02:20:00Z",
+        "handicap": {
+          "line": 1,
+          "H": 2.8,
+          "D": 3.45,
+          "A": 2.03
+        }
+      }
+    }
+  ]
+}

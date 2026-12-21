@@ -1,0 +1,6 @@
+issue,jc_match_no,league_code,league_cn,kickoff_beijing,home_team_key,away_team_key,home_cn,away_cn,handicap_line,sp_H,sp_D,sp_A,hc_H,hc_D,hc_A,fixture_verify_status,fixture_ref,odds_source_name,odds_collected_at,sp2_H,sp2_D,sp2_A,odds_source_name_2
+261221,周一001,澳超,A-League,2026-12-21 16:00,Macarthur FC,Central Coast Mariners,麦克阿瑟,中央海岸水手,-1,1.6,3.78,4.0,2.81,3.5,2.01,VERIFIED_PUBLIC_SLATE,JC20261221_REPORT.md#周一001,转载,2026-12-21T02:20:00Z,,,,
+261221,周一002,葡超,Primeira Liga,2026-12-22 02:45,Rio Ave,SL Benfica,里奥阿维,本菲卡,2,,,,2.8,4.24,1.83,VERIFIED_PUBLIC_SLATE,JC20261221_REPORT.md#周一002,转载,2026-12-21T02:20:00Z,,,,
+261221,周一003,英超,Premier League,2026-12-22 04:00,Chelsea,Aston Villa,切尔西,阿斯顿维拉,-1,1.84,3.6,3.15,3.35,3.85,1.72,VERIFIED_PUBLIC_SLATE,JC20261221_REPORT.md#周一003,转载,2026-12-21T02:20:00Z,,,,
+261221,周一004,西甲,La Liga,2026-12-22 04:00,Athletic Bilbao,Real Betis,毕尔巴鄂竞技,皇家贝蒂斯,-1,1.87,3.3,3.32,3.65,3.61,1.7,VERIFIED_PUBLIC_SLATE,JC20261221_REPORT.md#周一004,转载,2026-12-21T02:20:00Z,,,,
+261221,周一005,葡超,Primeira Liga,2026-12-22 04:45,Famalicao,FC Porto,法马利康,波尔图,1,7.3,4.4,1.29,2.8,3.45,2.03,VERIFIED_PUBLIC_SLATE,JC20261221_REPORT.md#周一005,转载,2026-12-21T02:20:00Z,,,,
