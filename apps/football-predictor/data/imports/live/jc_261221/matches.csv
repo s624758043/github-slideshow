@@ -1,0 +1,6 @@
+external_match_key,jc_match_no,kickoff_at,home_team_key,away_team_key,home_team_name,away_team_name,league_code,season_name,handicap_line,source_name,source_url,collected_at,data_tier,data_status,fixture_ref,fixture_verify_status
+jc261221_周一001,周一001,2026-12-21T08:00:00Z,Macarthur FC,Central Coast Mariners,麦克阿瑟,中央海岸水手,澳超,2026/27,-1,doc:JC20261221_REPORT,JC20261221_REPORT.md#周一001,2026-12-21T02:30:00Z,manual,ok,JC20261221_REPORT.md#周一001,VERIFIED_PUBLIC_SLATE
+jc261221_周一002,周一002,2026-12-21T18:45:00Z,Rio Ave,SL Benfica,里奥阿维,本菲卡,葡超,2026/27,2,doc:JC20261221_REPORT,JC20261221_REPORT.md#周一002,2026-12-21T02:30:00Z,manual,ok,JC20261221_REPORT.md#周一002,VERIFIED_PUBLIC_SLATE
+jc261221_周一003,周一003,2026-12-21T20:00:00Z,Chelsea,Aston Villa,切尔西,阿斯顿维拉,英超,2026/27,-1,doc:JC20261221_REPORT,JC20261221_REPORT.md#周一003,2026-12-21T02:30:00Z,manual,ok,JC20261221_REPORT.md#周一003,VERIFIED_PUBLIC_SLATE
+jc261221_周一004,周一004,2026-12-21T20:00:00Z,Athletic Bilbao,Real Betis,毕尔巴鄂竞技,皇家贝蒂斯,西甲,2026/27,-1,doc:JC20261221_REPORT,JC20261221_REPORT.md#周一004,2026-12-21T02:30:00Z,manual,ok,JC20261221_REPORT.md#周一004,VERIFIED_PUBLIC_SLATE
+jc261221_周一005,周一005,2026-12-21T20:45:00Z,Famalicao,FC Porto,法马利康,波尔图,葡超,2026/27,1,doc:JC20261221_REPORT,JC20261221_REPORT.md#周一005,2026-12-21T02:30:00Z,manual,ok,JC20261221_REPORT.md#周一005,VERIFIED_PUBLIC_SLATE
